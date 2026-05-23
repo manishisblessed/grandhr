@@ -1,8 +1,7 @@
 import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { AuthRequest } from '../middleware/auth.middleware';
-
-const prisma = new PrismaClient();
+import { z } from 'zod';
+import prisma from '../lib/prisma';
 
 const calculateHours = (clockIn: Date, clockOut: Date, breakDuration: number = 0): number => {
   const diffMs = clockOut.getTime() - clockIn.getTime();
@@ -230,8 +229,13 @@ export const getAttendanceByDate = async (req: AuthRequest, res: Response) => {
     const targetDate = new Date(date);
     targetDate.setHours(0, 0, 0, 0);
 
+    const where: any = { date: targetDate };
+    if (req.companyId) {
+      where.employee = { companyId: req.companyId };
+    }
+
     const attendances = await prisma.attendance.findMany({
-      where: { date: targetDate },
+      where,
       include: {
         employee: {
           select: {
@@ -277,6 +281,10 @@ export const markAttendance = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Employee not found' });
     }
 
+    if (req.companyId && employee.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
     let totalHours: number | undefined;
     if (clockIn && clockOut) {
       totalHours = calculateHours(new Date(clockIn), new Date(clockOut), Number(breakDuration) || 0);
@@ -319,31 +327,45 @@ export const markAttendance = async (req: AuthRequest, res: Response) => {
   }
 };
 
+const updateAttendanceSchema = z.object({
+  status: z.string().optional(),
+  notes: z.string().optional(),
+  clockIn: z.string().optional(),
+  clockOut: z.string().optional(),
+}).strict();
+
 export const updateAttendance = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const updateData = req.body;
+    const parsed = updateAttendanceSchema.parse(req.body);
 
-    if (updateData.date) {
-      updateData.date = new Date(updateData.date);
+    // Verify the attendance record belongs to the same company
+    const existing = await prisma.attendance.findUnique({
+      where: { id },
+      include: { employee: { select: { companyId: true } } },
+    });
+    if (!existing) {
+      return res.status(404).json({ message: 'Attendance record not found' });
     }
-    if (updateData.clockIn) {
-      updateData.clockIn = new Date(updateData.clockIn);
+    if (req.companyId && existing.employee?.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
     }
-    if (updateData.clockOut) {
-      updateData.clockOut = new Date(updateData.clockOut);
-    }
+
+    const updateData: any = {};
+    if (parsed.status !== undefined) updateData.status = parsed.status;
+    if (parsed.notes !== undefined) updateData.notes = parsed.notes;
+    if (parsed.clockIn) updateData.clockIn = new Date(parsed.clockIn);
+    if (parsed.clockOut) updateData.clockOut = new Date(parsed.clockOut);
 
     // Recalculate hours if clock in/out changed
-    if (updateData.clockIn && updateData.clockOut) {
-      const attendance = await prisma.attendance.findUnique({ where: { id } });
-      if (attendance) {
-        updateData.totalHours = calculateHours(
-          new Date(updateData.clockIn),
-          new Date(updateData.clockOut),
-          updateData.breakDuration || attendance.breakDuration || 0
-        );
-      }
+    const effectiveClockIn = updateData.clockIn || existing.clockIn;
+    const effectiveClockOut = updateData.clockOut || existing.clockOut;
+    if (effectiveClockIn && effectiveClockOut) {
+      updateData.totalHours = calculateHours(
+        new Date(effectiveClockIn),
+        new Date(effectiveClockOut),
+        existing.breakDuration || 0
+      );
     }
 
     const attendance = await prisma.attendance.update({
@@ -366,6 +388,9 @@ export const updateAttendance = async (req: AuthRequest, res: Response) => {
       attendance,
     });
   } catch (error: any) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ message: 'Validation error', errors: error.errors });
+    }
     res.status(500).json({ message: error.message || 'Failed to update attendance' });
   }
 };

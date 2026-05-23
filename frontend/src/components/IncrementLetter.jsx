@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import Layout from './Layout';
+
 import { formatDate, formatCurrency, formatCurrencyPdf, addCompanyLetterheadPdf } from '../utils/pdfUtils';
 import { companyLetterheadHtml } from '../utils/letterheadHtml';
 import { jsPDF } from 'jspdf';
@@ -320,7 +320,11 @@ const IncrementLetter = () => {
   };
 
   return (
-    <Layout title="Increment Letter Generator" description="Generate professional salary increment letters" icon="📈">
+    <div className="space-y-6">
+      <div className="mb-6">
+        <h1 className="text-3xl font-bold text-gray-900">📈 Increment Letter Generator</h1>
+        <p className="text-gray-600 mt-1">Generate professional salary increment letters</p>
+      </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="space-y-6">
           {/* Company Selection */}
@@ -520,7 +524,7 @@ const IncrementLetter = () => {
           </div>
         </div>
       )}
-    </Layout>
+    </div>
   );
 };
 

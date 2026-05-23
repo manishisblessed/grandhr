@@ -1,9 +1,7 @@
-import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 const createReviewSchema = z.object({
   employeeId: z.string(),
@@ -84,6 +82,9 @@ export const getReviews = async (req: AuthRequest, res: Response) => {
     if (reviewerId) where.reviewerId = reviewerId;
     if (period) where.period = period;
     if (status) where.status = status;
+    if (req.companyId) {
+      where.employee = { companyId: req.companyId };
+    }
 
     const [reviews, total] = await Promise.all([
       prisma.performanceReview.findMany({
@@ -176,6 +177,7 @@ export const getReviewById = async (req: AuthRequest, res: Response) => {
             lastName: true,
             employeeId: true,
             designation: true,
+            companyId: true,
           },
         },
         reviewer: {
@@ -193,29 +195,51 @@ export const getReviewById = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Review not found' });
     }
 
+    // Company ownership check
+    if (req.companyId && review.employee.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
     res.json({ review });
   } catch (error: any) {
     res.status(500).json({ message: error.message || 'Failed to fetch review' });
   }
 };
 
+const updateReviewSchema = z.object({
+  rating: z.number().min(1).max(5).optional(),
+  feedback: z.string().optional(),
+  goals: z.string().optional(),
+  achievements: z.string().optional(),
+  status: z.string().optional(),
+  period: z.string().optional(),
+});
+
 export const updateReview = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const userId = req.userId!;
-    const updateData = req.body;
+    const updateData = updateReviewSchema.parse(req.body);
 
     const review = await prisma.performanceReview.findUnique({
       where: { id },
-      include: { reviewer: { include: { user: true } } },
+      include: {
+        employee: { select: { companyId: true } },
+        reviewer: { include: { user: true } },
+      },
     });
 
     if (!review) {
       return res.status(404).json({ message: 'Review not found' });
     }
 
+    // Company ownership check
+    if (req.companyId && review.employee.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
     // Check if user is the reviewer or admin/hr
-    if (review.reviewer.userId !== userId && req.userRole !== 'ADMIN' && req.userRole !== 'HR') {
+    if (review.reviewer.userId !== userId && req.userRole !== 'COMPANY_ADMIN' && req.userRole !== 'HR') {
       return res.status(403).json({ message: 'Access denied' });
     }
 
@@ -247,6 +271,9 @@ export const updateReview = async (req: AuthRequest, res: Response) => {
       review: updatedReview,
     });
   } catch (error: any) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ message: 'Validation error', errors: error.errors });
+    }
     res.status(500).json({ message: error.message || 'Failed to update review' });
   }
 };

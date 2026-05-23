@@ -1,9 +1,7 @@
 import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 const uploadDocumentSchema = z.object({
   name: z.string().min(1),
@@ -35,7 +33,7 @@ export const uploadDocument = async (req: AuthRequest, res: Response) => {
       employeeId = user.employee.id;
     } else {
       // Check permission if uploading for another employee
-      if (userRole !== 'ADMIN' && userRole !== 'HR') {
+      if (!['SUPER_ADMIN', 'COMPANY_ADMIN', 'HR', 'MANAGER'].includes(userRole || '')) {
         const user = await prisma.user.findUnique({
           where: { id: userId },
           include: { employee: true },
@@ -164,7 +162,7 @@ export const deleteDocument = async (req: AuthRequest, res: Response) => {
     }
 
     // Check permission
-    if (userRole !== 'ADMIN' && userRole !== 'HR') {
+    if (!['SUPER_ADMIN', 'COMPANY_ADMIN', 'HR', 'MANAGER'].includes(userRole || '')) {
       const user = await prisma.user.findUnique({
         where: { id: userId },
         include: { employee: true },

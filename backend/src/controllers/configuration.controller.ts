@@ -1,9 +1,7 @@
-import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 const createConfigSchema = z.object({
   key: z.string().min(1),
@@ -94,7 +92,7 @@ export const upsertConfiguration = async (req: AuthRequest, res: Response) => {
       include: { company: true },
     });
 
-    if (!user || !['ADMIN', 'HR'].includes(user.role)) {
+    if (!user || !['COMPANY_ADMIN', 'HR'].includes(user.role)) {
       return res.status(403).json({ message: 'Unauthorized' });
     }
 
@@ -148,7 +146,7 @@ export const deleteConfiguration = async (req: AuthRequest, res: Response) => {
       include: { company: true },
     });
 
-    if (!user || !['ADMIN', 'HR'].includes(user.role)) {
+    if (!user || !['COMPANY_ADMIN', 'HR'].includes(user.role)) {
       return res.status(403).json({ message: 'Unauthorized' });
     }
 

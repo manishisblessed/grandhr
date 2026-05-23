@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { useNotifications } from '../contexts/NotificationContext';
-import HRLayout from './HRLayout';
 
 const NotificationsPage = () => {
   const { 
@@ -44,8 +43,7 @@ const NotificationsPage = () => {
   };
 
   return (
-    <HRLayout>
-      <div className="space-y-6">
+    <div className="space-y-6">
         {/* Page Header */}
         <div className="flex items-center justify-between">
           <div>
@@ -186,8 +184,7 @@ const NotificationsPage = () => {
             ))
           )}
         </div>
-      </div>
-    </HRLayout>
+    </div>
   );
 };
 

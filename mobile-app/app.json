@@ -19,7 +19,7 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.grandhr.mobile",
+      "bundleIdentifier": "in.grandhr.hrms",
       "buildNumber": "1",
       "infoPlist": {
         "CFBundleAllowMixedLocalizations": true,
@@ -100,7 +100,7 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#FFFFFF"
       },
-      "package": "com.grandhr.mobile",
+      "package": "in.grandhr.hrms",
       "versionCode": 1,
       "softwareKeyboardLayoutMode": "pan",
       "permissions": [

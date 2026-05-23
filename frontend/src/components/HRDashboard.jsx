@@ -30,7 +30,7 @@ const HRDashboard = () => {
   const fetchDashboard = async () => {
     try {
       setError(null);
-      const isAdmin = hrUser?.role === 'COMPANY_ADMIN' || hrUser?.role === 'ADMIN' || hrUser?.role === 'HR' || hrUser?.role === 'MANAGER';
+      const isAdmin = hrUser?.role === 'COMPANY_ADMIN' || hrUser?.role === 'HR' || hrUser?.role === 'MANAGER';
       const endpoint = isAdmin ? '/dashboard/admin' : '/dashboard/employee';
       const response = await api.get(endpoint);
       setDashboardData(response.data);
@@ -50,7 +50,7 @@ const HRDashboard = () => {
     }
   };
 
-  const isAdmin = hrUser?.role === 'COMPANY_ADMIN' || hrUser?.role === 'ADMIN' || hrUser?.role === 'HR' || hrUser?.role === 'MANAGER';
+  const isAdmin = hrUser?.role === 'COMPANY_ADMIN' || hrUser?.role === 'HR' || hrUser?.role === 'MANAGER';
   const greeting = () => {
     const hour = currentTime.getHours();
     if (hour < 12) return 'Good Morning';

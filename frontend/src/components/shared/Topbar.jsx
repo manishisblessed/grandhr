@@ -24,6 +24,7 @@ import {
 } from '../ui/dropdown-menu';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
+import { useNotifications } from '../../contexts/NotificationContext';
 import { getInitials } from '../../lib/utils';
 import { useInstallPrompt } from '../../hooks/useInstallPrompt';
 
@@ -32,7 +33,10 @@ export function Topbar({ title, search = true, actions }) {
   const { user, signOut, isHR } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const install = useInstallPrompt();
+  const notifCtx = useNotifications();
+  const unreadCount = notifCtx?.unreadCount || 0;
   const mobileAppPath = isHR ? '/hr/mobile-app' : '/employee/mobile-app';
+  const notifPath = isHR ? '/hr/notifications' : '/employee/notifications';
 
   const fullName = user?.employee
     ? `${user.employee.firstName ?? ''} ${user.employee.lastName ?? ''}`.trim()
@@ -99,10 +103,14 @@ export function Topbar({ title, search = true, actions }) {
           size="icon"
           aria-label="Notifications"
           className="rounded-full relative"
-          onClick={() => navigate('/hr/notifications')}
+          onClick={() => navigate(notifPath)}
         >
           <Bell className="size-4" />
-          <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary" />
+          {unreadCount > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
+              {unreadCount > 9 ? '9+' : unreadCount}
+            </span>
+          )}
         </Button>
 
         <DropdownMenu>

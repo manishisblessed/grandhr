@@ -1,10 +1,8 @@
 import { Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { getPublicVapidKey, sendPushToUser } from '../services/push.service';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 /**
  * GET /api/push/public-key

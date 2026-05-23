@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import HRLayout from './HRLayout';
 import { api } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -121,21 +120,18 @@ const Support = () => {
     );
   };
 
-  const isAdmin = user?.role === 'ADMIN' || user?.role === 'HR';
+  const isAdmin = user?.role === 'COMPANY_ADMIN' || user?.role === 'HR';
 
   if (loading) {
     return (
-      <HRLayout>
-        <div className="flex items-center justify-center min-h-[400px]">
-          <div className="text-gray-600 text-xl">Loading support tickets...</div>
-        </div>
-      </HRLayout>
+      <div className="flex items-center justify-center min-h-[400px]">
+        <div className="text-gray-600 text-xl">Loading support tickets...</div>
+      </div>
     );
   }
 
   return (
-    <HRLayout>
-      <div className="space-y-6">
+    <div className="space-y-6">
         <div className="flex justify-between items-center">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Support & Tickets</h1>
@@ -365,8 +361,7 @@ const Support = () => {
             </div>
           </div>
         )}
-      </div>
-    </HRLayout>
+    </div>
   );
 };
 

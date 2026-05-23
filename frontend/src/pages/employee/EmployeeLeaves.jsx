@@ -370,9 +370,9 @@ function ApplyLeaveForm({ balances, onClose, onSuccess }) {
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-        <Button type="submit" variant="gradient" loading={applyMut.isPending} disabled={days === 0}>
+        <Button type="submit" variant="gradient" loading={applyMut.isPending} disabled={days === 0 || (remainingForType !== null && type !== 'UNPAID' && days > remainingForType)}>
           <CheckCircle2 className="size-4" />
-          Submit request
+          {remainingForType !== null && type !== 'UNPAID' && days > remainingForType ? 'Insufficient balance' : 'Submit request'}
         </Button>
       </DialogFooter>
     </form>

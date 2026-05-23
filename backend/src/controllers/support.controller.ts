@@ -1,9 +1,7 @@
-import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 const createTicketSchema = z.object({
   title: z.string().min(1),
@@ -30,7 +28,7 @@ export const getTickets = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    const isAdmin = ['ADMIN', 'HR'].includes(user.role);
+    const isAdmin = ['COMPANY_ADMIN', 'HR'].includes(user.role);
     
     const tickets = await prisma.supportTicket.findMany({
       where: {
@@ -201,8 +199,13 @@ export const getTicket = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Ticket not found' });
     }
 
+    // Company ownership check
+    if (req.companyId && ticket.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
     // Check access
-    const isAdmin = ['ADMIN', 'HR'].includes(user.role);
+    const isAdmin = ['COMPANY_ADMIN', 'HR'].includes(user.role);
     if (!isAdmin && ticket.userId !== userId) {
       return res.status(403).json({ message: 'Unauthorized' });
     }
@@ -237,7 +240,7 @@ export const replyTicket = async (req: AuthRequest, res: Response) => {
     }
 
     // Check access
-    const isAdmin = ['ADMIN', 'HR'].includes(user.role);
+    const isAdmin = ['COMPANY_ADMIN', 'HR'].includes(user.role);
     if (!isAdmin && ticket.userId !== userId) {
       return res.status(403).json({ message: 'Unauthorized' });
     }
@@ -305,8 +308,17 @@ export const updateTicketStatus = async (req: AuthRequest, res: Response) => {
       where: { id: userId },
     });
 
-    if (!user || !['ADMIN', 'HR'].includes(user.role)) {
+    if (!user || !['COMPANY_ADMIN', 'HR'].includes(user.role)) {
       return res.status(403).json({ message: 'Unauthorized' });
+    }
+
+    // Company ownership check
+    const existingTicket = await prisma.supportTicket.findUnique({ where: { id } });
+    if (!existingTicket) {
+      return res.status(404).json({ message: 'Ticket not found' });
+    }
+    if (req.companyId && existingTicket.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
     }
 
     const updateData: any = { status };

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import NotificationBell from './NotificationBell';
 import api from '../utils/api';
-import logoImg from '../assets/logo.jpeg';
+import logoImg from '../assets/logo.svg';
 
 const Navbar = () => {
   const location = useLocation();
@@ -12,7 +12,7 @@ const Navbar = () => {
   // Check if HR user is logged in
   const hrUser = JSON.parse(localStorage.getItem('hr_user') || 'null');
   const isHRLoggedIn = !!hrUser;
-  const isHRAdmin = hrUser?.role === 'ADMIN' || hrUser?.role === 'HR' || hrUser?.role === 'MANAGER';
+  const isHRAdmin = hrUser?.role === 'COMPANY_ADMIN' || hrUser?.role === 'HR' || hrUser?.role === 'MANAGER';
 
   // Public navigation items - Professional HR platform navigation
   const publicMenuItems = [

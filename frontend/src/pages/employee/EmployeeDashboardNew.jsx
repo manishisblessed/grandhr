@@ -21,18 +21,28 @@ import { Progress } from '../../components/ui/progress';
 import { Skeleton } from '../../components/ui/skeleton';
 import { useAuth } from '../../contexts/AuthContext';
 import { documentsApi } from '../../api/documents';
+import { dashboardApi } from '../../api/dashboard';
 import { formatDate } from '../../lib/utils';
+import { useNotifications } from '../../contexts/NotificationContext';
 
 export default function EmployeeDashboardNew() {
   const { user } = useAuth();
   const firstName = user?.employee?.firstName || 'there';
   const empId = user?.employee?.employeeId || '—';
+  const notifCtx = useNotifications();
+  const unreadCount = notifCtx?.unreadCount || 0;
 
   const { data: docsData, isLoading: docsLoading } = useQuery({
     queryKey: ['my-documents'],
     queryFn: documentsApi.myDocuments,
   });
   const myDocs = docsData?.documents || [];
+
+  const { data: dashData } = useQuery({
+    queryKey: ['employee-dashboard'],
+    queryFn: () => dashboardApi.stats().catch(() => ({})),
+  });
+  const dash = dashData || {};
 
   return (
     <div className="space-y-6">
@@ -77,10 +87,10 @@ export default function EmployeeDashboardNew() {
 
       {/* Quick stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard icon={CalendarCheck2} label="This month" value="22 / 23" sub="days present" color="from-emerald-500 to-teal-500" progress={96} />
-        <StatCard icon={Plane} label="Leave balance" value="12.5" sub="days remaining" color="from-amber-500 to-orange-500" progress={62} />
-        <StatCard icon={Wallet} label="Last salary" value="₹—" sub="check slip below" color="from-pink-500 to-rose-500" progress={100} />
-        <StatCard icon={Bell} label="Notifications" value="3" sub="unread" color="from-violet-500 to-indigo-500" progress={50} />
+        <StatCard icon={CalendarCheck2} label="This month" value={dash.presentDays != null ? `${dash.presentDays} / ${dash.workingDays || '—'}` : '—'} sub="days present" color="from-emerald-500 to-teal-500" progress={dash.workingDays ? Math.round((dash.presentDays || 0) / dash.workingDays * 100) : 0} />
+        <StatCard icon={Plane} label="Leave balance" value={dash.leaveBalance != null ? String(dash.leaveBalance) : '—'} sub="days remaining" color="from-amber-500 to-orange-500" progress={dash.leaveBalance ? Math.min(100, Math.round(dash.leaveBalance / 30 * 100)) : 0} />
+        <StatCard icon={Wallet} label="Last salary" value={dash.lastSalary ? `₹${Number(dash.lastSalary).toLocaleString('en-IN')}` : '₹—'} sub="check slip below" color="from-pink-500 to-rose-500" progress={100} />
+        <StatCard icon={Bell} label="Notifications" value={String(unreadCount || 0)} sub="unread" color="from-violet-500 to-indigo-500" progress={unreadCount ? 50 : 0} />
       </div>
 
       {/* Quick links */}
@@ -131,7 +141,9 @@ export default function EmployeeDashboardNew() {
                     <p className="font-medium truncate">{d.title}</p>
                     <p className="text-xs text-muted-foreground">{d.documentType.replace(/_/g, ' ')} · {formatDate(d.createdAt)}</p>
                   </div>
-                  <Button variant="outline" size="sm">View</Button>
+                  <Button variant="outline" size="sm" asChild>
+                    <Link to="/employee/documents">View</Link>
+                  </Button>
                 </div>
               ))}
             </div>

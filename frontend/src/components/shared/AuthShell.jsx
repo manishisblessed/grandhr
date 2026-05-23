@@ -31,7 +31,7 @@ export function AuthShell({ title, subtitle, children, showFeatures = true, vari
 
           <div className="relative z-10 flex items-center gap-3">
             <img 
-              src="/logo.jpeg" 
+              src="/logo.svg" 
               alt="GrandHR Logo" 
               className="size-10 rounded-xl object-cover shadow-glow"
             />
@@ -94,7 +94,7 @@ export function AuthShell({ title, subtitle, children, showFeatures = true, vari
           {/* Mobile logo */}
           <Link to="/" className="absolute top-6 left-6 lg:hidden flex items-center gap-2">
             <img 
-              src="/logo.jpeg" 
+              src="/logo.svg" 
               alt="GrandHR Logo" 
               className="size-9 rounded-xl object-cover"
             />

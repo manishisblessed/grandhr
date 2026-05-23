@@ -599,11 +599,10 @@ function EditPayrollForm({ payroll, onCancel, onSubmit, loading }) {
   });
 
   const update = (k, v) => setForm((s) => ({ ...s, [k]: v }));
-  const numberFields = ['baseSalary', 'allowances', 'deductions', 'tax'];
-  const projectedNet = numberFields.reduce((acc, k) => {
-    const v = Number(form[k]) || 0;
-    return k === 'baseSalary' || k === 'allowances' ? acc + v : acc - v;
-  }, 0);
+  const earningFields = ['baseSalary', 'allowances'];
+  const deductionFields = ['deductions', 'tax', 'pf', 'esi', 'pt', 'tds'];
+  const projectedNet = earningFields.reduce((acc, k) => acc + (Number(form[k]) || 0), 0)
+    - deductionFields.reduce((acc, k) => acc + (Number(form[k]) || 0), 0);
 
   const submit = (e) => {
     e.preventDefault();

@@ -617,10 +617,11 @@ function AddEmployeeWizard({ onClose, onSuccess }) {
     };
     if (data.phone) payload.phone = data.phone;
     if (data.employeeId) payload.employeeId = data.employeeId;
-    if (data.joiningDate) payload.dateOfBirth = undefined; // no DOB step yet — keep clear
+    if (data.joiningDate) payload.joiningDate = data.joiningDate;
     if (data.salary) payload.salary = Number(data.salary);
+    if (data.designation) payload.designation = data.designation;
+    if (data.department) payload.department = data.department;
     if (data.managerId) payload.managerId = data.managerId;
-    // Server uses its own temp password if we don't pass one; otherwise honour user-entered one.
     if (!data.autoPassword && data.password) payload.password = data.password;
     createMut.mutate(payload);
   };
@@ -836,7 +837,7 @@ function StepJob({ data, update }) {
           </div>
         </div>
         <div className="space-y-1.5">
-          <Label>Annual salary (₹)</Label>
+          <Label>Monthly salary (₹)</Label>
           <Input
             type="number"
             value={data.salary}

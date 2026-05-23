@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import Layout from './Layout';
+
 import { formatDate, formatCurrency, formatCurrencyPdf, numberToWords } from '../utils/pdfUtils';
 import { jsPDF } from 'jspdf';
 import api from '../utils/api';
 import { useToast } from '../contexts/ToastContext';
+import { employeesApi } from '../api/employees';
 
 const SalarySlip = () => {
   // Company state
@@ -61,6 +62,7 @@ const SalarySlip = () => {
   const [previewContent, setPreviewContent] = useState('');
   const [emailTo, setEmailTo] = useState('');
   const [sendingEmail, setSendingEmail] = useState(false);
+  const [employeeList, setEmployeeList] = useState([]);
   const { showSuccess, showError } = useToast();
 
   // Load companies on mount
@@ -69,18 +71,13 @@ const SalarySlip = () => {
     if (stored) {
       const parsed = JSON.parse(stored);
       setCompanies(parsed);
-    } else {
-      const defaultCompany = {
-        name: 'Abheepay',
-        address: 'Plot No-3, 2nd Floor, kh no.33/6 Amberhai, Sector-19, Dwarka, New Delhi-110075',
-        email: '',
-        phone: '',
-        logo: 'Abheepay',
-        logoImage: null
-      };
-      setCompanies([defaultCompany]);
-      localStorage.setItem('salarySlipCompanies', JSON.stringify([defaultCompany]));
     }
+  }, []);
+
+  useEffect(() => {
+    employeesApi.list({ limit: 100 }).then(data => {
+      setEmployeeList(data.employees || []);
+    }).catch(() => {});
   }, []);
 
   // Calculate HRA (50% of Basic)
@@ -104,8 +101,8 @@ const SalarySlip = () => {
     const { basic, hra, otherAllowance, specialAllowance } = formData.earnings;
     const gross = basic + hra + otherAllowance + specialAllowance;
     
-    const { pf, pfEmployerShare } = formData.deductions;
-    const totalDeductions = pf + pfEmployerShare;
+    const { pf } = formData.deductions;
+    const totalDeductions = pf;
     const netPayable = gross - totalDeductions;
 
     setFormData(prev => ({
@@ -683,7 +680,11 @@ const SalarySlip = () => {
                   'July', 'August', 'September', 'October', 'November', 'December'];
 
   return (
-    <Layout title="Salary Slip Generator" description="Generate professional salary slips for multiple companies" icon="💰">
+    <div className="space-y-6">
+      <div className="mb-6">
+        <h1 className="text-3xl font-bold text-gray-900">💰 Salary Slip Generator</h1>
+        <p className="text-gray-600 mt-1">Generate professional salary slips for multiple companies</p>
+      </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Form Section */}
         <div className="space-y-6">
@@ -794,6 +795,36 @@ const SalarySlip = () => {
               <h2 className="section-title mb-0 flex-1">Employee Information</h2>
             </div>
             <div className="space-y-4">
+              <div>
+                <label className="form-label">Select Employee (auto-fill):</label>
+                <select
+                  className="form-input"
+                  onChange={(e) => {
+                    const emp = employeeList.find(em => em.id === e.target.value);
+                    if (emp) {
+                      setFormData(prev => ({
+                        ...prev,
+                        employee: {
+                          ...prev.employee,
+                          name: `${emp.firstName} ${emp.lastName}`,
+                          id: emp.employeeId || '',
+                          email: emp.email || emp.user?.email || '',
+                          designation: emp.designation?.name || emp.designation || '',
+                          uan: emp.uan || '',
+                        }
+                      }));
+                      setEmailTo(emp.email || emp.user?.email || '');
+                    }
+                  }}
+                >
+                  <option value="">-- Type manually or select --</option>
+                  {employeeList.map(emp => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.firstName} {emp.lastName} ({emp.employeeId})
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div>
                 <label className="form-label">Employee Name: <span className="text-red-500">*</span></label>
                 <input 
@@ -1141,7 +1172,7 @@ const SalarySlip = () => {
           </div>
         </div>
       )}
-    </Layout>
+    </div>
   );
 };
 

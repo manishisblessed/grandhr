@@ -14,8 +14,8 @@ const router = express.Router();
 
 const HR_ROLES = ['SUPER_ADMIN', 'COMPANY_ADMIN', 'HR'] as const;
 
-router.get('/', authenticate, getAllEmployees);
-router.get('/department/:department', authenticate, getEmployeesByDepartment);
+router.get('/', authenticate, authorize('SUPER_ADMIN', 'COMPANY_ADMIN', 'HR', 'MANAGER'), getAllEmployees);
+router.get('/department/:department', authenticate, authorize('SUPER_ADMIN', 'COMPANY_ADMIN', 'HR', 'MANAGER'), getEmployeesByDepartment);
 router.get('/:id', authenticate, getEmployeeById);
 router.post('/', authenticate, authorize(...HR_ROLES), createEmployee);
 router.put('/:id', authenticate, authorize(...HR_ROLES), updateEmployee);

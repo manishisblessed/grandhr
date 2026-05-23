@@ -10,7 +10,7 @@ import { authenticate, authorize } from '../middleware/auth.middleware';
 const router = express.Router();
 
 router.post('/', authenticate, uploadDocument);
-router.get('/', authenticate, authorize('ADMIN', 'HR'), getDocuments);
+router.get('/', authenticate, authorize('COMPANY_ADMIN', 'HR'), getDocuments);
 router.get('/my-documents', authenticate, getMyDocuments);
 router.delete('/:id', authenticate, deleteDocument);
 

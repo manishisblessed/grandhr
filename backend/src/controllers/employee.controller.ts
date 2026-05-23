@@ -1,32 +1,31 @@
 import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
 import { sendEmployeeWelcomeEmail } from '../utils/email.util';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 const createEmployeeSchema = z.object({
   email: z.string().email(),
-  // Password is optional — if omitted, the server generates a strong temp password
-  // and emails it to the employee with a note to change it on first login.
-  password: z.string().min(6).optional(),
+  password: z.string().min(8).optional(),
   firstName: z.string().min(1),
   lastName: z.string().min(1),
   employeeId: z.string().optional(),
   phone: z.string().optional(),
   dateOfBirth: z.string().optional(),
+  joiningDate: z.string().optional(),
   address: z.string().optional(),
   city: z.string().optional(),
   state: z.string().optional(),
   zipCode: z.string().optional(),
   country: z.string().optional(),
   department: z.string().optional(),
+  departmentId: z.string().optional(),
   designation: z.string().optional(),
+  designationId: z.string().optional(),
   salary: z.number().optional(),
   managerId: z.string().optional(),
-  role: z.enum(['SUPER_ADMIN', 'COMPANY_ADMIN', 'HR', 'MANAGER', 'EMPLOYEE']).optional(),
+  role: z.enum(['COMPANY_ADMIN', 'HR', 'MANAGER', 'EMPLOYEE']).optional(),
 });
 
 /** Generate a memorable but secure temp password (e.g. "Bright-Falcon-4291"). */
@@ -50,6 +49,10 @@ export const getAllEmployees = async (req: AuthRequest, res: Response) => {
       isActive: true,
     };
 
+    if (req.companyId) {
+      where.companyId = req.companyId;
+    }
+
     if (search) {
       where.OR = [
         { firstName: { contains: search as string, mode: 'insensitive' } },
@@ -60,7 +63,7 @@ export const getAllEmployees = async (req: AuthRequest, res: Response) => {
     }
 
     if (department) {
-      where.department = department;
+      where.departmentId = department;
     }
 
     const [employees, total] = await Promise.all([
@@ -76,6 +79,8 @@ export const getAllEmployees = async (req: AuthRequest, res: Response) => {
               role: true,
             },
           },
+          department: true,
+          designation: true,
           manager: {
             select: {
               id: true,
@@ -100,7 +105,7 @@ export const getAllEmployees = async (req: AuthRequest, res: Response) => {
       },
     });
   } catch (error: any) {
-    res.status(500).json({ message: error.message || 'Failed to fetch employees' });
+    res.status(500).json({ message: 'Failed to fetch employees' });
   }
 };
 
@@ -118,6 +123,8 @@ export const getEmployeeById = async (req: AuthRequest, res: Response) => {
             role: true,
           },
         },
+        department: true,
+        designation: true,
         manager: {
           select: {
             id: true,
@@ -132,7 +139,6 @@ export const getEmployeeById = async (req: AuthRequest, res: Response) => {
             firstName: true,
             lastName: true,
             employeeId: true,
-            designation: true,
           },
         },
       },
@@ -142,18 +148,23 @@ export const getEmployeeById = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Employee not found' });
     }
 
+    if (req.companyId && employee.companyId && employee.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
     res.json({ employee });
   } catch (error: any) {
-    res.status(500).json({ message: error.message || 'Failed to fetch employee' });
+    res.status(500).json({ message: 'Failed to fetch employee' });
   }
 };
 
 export const createEmployee = async (req: AuthRequest, res: Response) => {
   try {
     const data = createEmployeeSchema.parse(req.body);
-    const { email, password: providedPassword, employeeId, role, ...employeeData } = data;
+    const { email, password: providedPassword, employeeId, role, department, designation, departmentId, designationId, ...employeeData } = data;
 
-    const existingUser = await prisma.user.findUnique({ where: { email } });
+    const normalizedEmail = email.trim().toLowerCase();
+    const existingUser = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (existingUser) {
       return res.status(400).json({ message: 'A user with this email already exists' });
     }
@@ -161,15 +172,21 @@ export const createEmployee = async (req: AuthRequest, res: Response) => {
     const tempPasswordGenerated = !providedPassword;
     const password = providedPassword || generateTempPassword();
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const hashedPassword = await bcrypt.hash(password, 12);
     const empId = employeeId || `EMP${Date.now()}`;
     const dateOfBirth = employeeData.dateOfBirth
       ? new Date(employeeData.dateOfBirth)
       : undefined;
+    const joiningDate = employeeData.joiningDate
+      ? new Date(employeeData.joiningDate)
+      : undefined;
+
+    const resolvedDeptId = departmentId || undefined;
+    const resolvedDesigId = designationId || undefined;
 
     const user = await prisma.user.create({
       data: {
-        email,
+        email: normalizedEmail,
         password: hashedPassword,
         role: (role as any) || 'EMPLOYEE',
         companyId: req.companyId || undefined,
@@ -181,7 +198,7 @@ export const createEmployee = async (req: AuthRequest, res: Response) => {
             employeeId: empId,
             firstName: employeeData.firstName,
             lastName: employeeData.lastName,
-            email,
+            email: normalizedEmail,
             phone: employeeData.phone,
             address: employeeData.address,
             city: employeeData.city,
@@ -190,12 +207,22 @@ export const createEmployee = async (req: AuthRequest, res: Response) => {
             country: employeeData.country,
             salary: employeeData.salary,
             dateOfBirth,
+            joiningDate,
             companyId: req.companyId || undefined,
             managerId: employeeData.managerId || undefined,
+            departmentId: resolvedDeptId,
+            designationId: resolvedDesigId,
           },
         },
       },
-      include: { employee: true },
+      include: {
+        employee: {
+          include: {
+            department: true,
+            designation: true,
+          },
+        },
+      },
     });
 
     const employeeName = `${employeeData.firstName} ${employeeData.lastName}`;
@@ -248,8 +275,12 @@ export const resendCredentials = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Employee not found' });
     }
 
+    if (req.companyId && employee.companyId && employee.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
     const newPassword = generateTempPassword();
-    const hashed = await bcrypt.hash(newPassword, 10);
+    const hashed = await bcrypt.hash(newPassword, 12);
 
     await prisma.user.update({
       where: { id: employee.userId },
@@ -271,19 +302,50 @@ export const resendCredentials = async (req: AuthRequest, res: Response) => {
   }
 };
 
+const updateEmployeeSchema = z.object({
+  firstName: z.string().min(1).optional(),
+  lastName: z.string().min(1).optional(),
+  phone: z.string().optional(),
+  dateOfBirth: z.string().optional(),
+  joiningDate: z.string().optional(),
+  address: z.string().optional(),
+  city: z.string().optional(),
+  state: z.string().optional(),
+  zipCode: z.string().optional(),
+  country: z.string().optional(),
+  departmentId: z.string().optional().nullable(),
+  designationId: z.string().optional().nullable(),
+  salary: z.number().optional(),
+  managerId: z.string().optional().nullable(),
+  employmentStatus: z.string().optional(),
+  emergencyContact: z.string().optional(),
+  bloodGroup: z.string().optional(),
+  avatar: z.string().optional(),
+}).strict();
+
 export const updateEmployee = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const updateData = req.body;
+    const updateData = updateEmployeeSchema.parse(req.body);
 
-    if (updateData.dateOfBirth) {
-      updateData.dateOfBirth = new Date(updateData.dateOfBirth);
+    const existing = await prisma.employee.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ message: 'Employee not found' });
     }
+    if (req.companyId && existing.companyId && existing.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
+    const data: any = { ...updateData };
+    if (data.dateOfBirth) data.dateOfBirth = new Date(data.dateOfBirth);
+    if (data.joiningDate) data.joiningDate = new Date(data.joiningDate);
 
     const employee = await prisma.employee.update({
       where: { id },
-      data: updateData,
+      data,
       include: {
+        department: true,
+        designation: true,
         user: {
           select: {
             id: true,
@@ -299,7 +361,10 @@ export const updateEmployee = async (req: AuthRequest, res: Response) => {
       employee,
     });
   } catch (error: any) {
-    res.status(500).json({ message: error.message || 'Failed to update employee' });
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ message: 'Validation error', errors: error.errors });
+    }
+    res.status(500).json({ message: 'Failed to update employee' });
   }
 };
 
@@ -307,18 +372,32 @@ export const deleteEmployee = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
 
-    // Soft delete - set isActive to false
+    const existing = await prisma.employee.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+    if (req.companyId && existing.companyId && existing.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
     const employee = await prisma.employee.update({
       where: { id },
       data: { isActive: false },
     });
 
+    if (employee.userId) {
+      await prisma.user.update({
+        where: { id: employee.userId },
+        data: { isActive: false },
+      });
+    }
+
     res.json({
-      message: 'Employee deleted successfully',
+      message: 'Employee deactivated successfully',
       employee,
     });
   } catch (error: any) {
-    res.status(500).json({ message: error.message || 'Failed to delete employee' });
+    res.status(500).json({ message: 'Failed to delete employee' });
   }
 };
 

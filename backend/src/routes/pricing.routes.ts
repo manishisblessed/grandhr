@@ -12,6 +12,7 @@ import {
   validatePlan,
   getSubscription,
 } from '../controllers/pricing.controller';
+import { authenticate } from '../middleware/auth.middleware';
 
 const router = express.Router();
 
@@ -23,7 +24,7 @@ router.post('/calculate', calculatePrice);
 router.post('/validate', validatePlan);
 
 // Protected routes (require authentication)
-router.get('/subscription/:companyId', getSubscription);
+router.get('/subscription/:companyId', authenticate, getSubscription);
 
 export default router;
 

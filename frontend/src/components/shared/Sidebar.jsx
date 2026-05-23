@@ -27,7 +27,7 @@ export function Sidebar({ items = [], header = 'GrandHR', collapsed: controlled,
         <div className="flex h-16 items-center justify-between px-4 border-b border-border/60">
           <div className="flex items-center gap-2.5 overflow-hidden">
             <img 
-              src="/logo.jpeg" 
+              src="/logo.svg" 
               alt="GrandHR Logo" 
               className="size-9 shrink-0 rounded-xl object-cover shadow-glow"
             />

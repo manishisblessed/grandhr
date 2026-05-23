@@ -1,6 +1,4 @@
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 export interface SaveDocumentParams {
   userId: string;
@@ -61,6 +59,7 @@ export class DocumentStorageService {
     options?: {
       documentType?: string;
       employeeId?: string;
+      companyId?: string;
       page?: number;
       limit?: number;
     }

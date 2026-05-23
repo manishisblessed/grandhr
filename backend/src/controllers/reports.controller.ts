@@ -1,8 +1,6 @@
 import { Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { AuthRequest } from '../middleware/auth.middleware';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 // ---------------------- helpers ----------------------
 
@@ -90,8 +88,11 @@ export const getHeadcountReport = async (req: AuthRequest, res: Response) => {
     const earliestStart = startOfMonth(months[0].year, months[0].month);
     const latestEnd = endOfMonth(today.getFullYear(), today.getMonth() + 1);
 
+    const companyFilter = req.companyId ? { companyId: req.companyId } : {};
+
     const [allEmployees, departmentRows, statusRows] = await Promise.all([
       prisma.employee.findMany({
+        where: companyFilter,
         select: {
           id: true,
           firstName: true,
@@ -106,12 +107,12 @@ export const getHeadcountReport = async (req: AuthRequest, res: Response) => {
       }),
       prisma.employee.groupBy({
         by: ['departmentId'],
-        where: { isActive: true },
+        where: { ...companyFilter, isActive: true },
         _count: { _all: true },
       }),
       prisma.employee.groupBy({
         by: ['employmentStatus'],
-        where: { isActive: true },
+        where: { ...companyFilter, isActive: true },
         _count: { _all: true },
       }),
     ]);
@@ -184,9 +185,11 @@ export const getAttendanceReport = async (req: AuthRequest, res: Response) => {
     const from = startOfMonth(year, month);
     const to = endOfMonth(year, month);
 
+    const companyFilter = req.companyId ? { companyId: req.companyId } : {};
+
     const [employees, attendances] = await Promise.all([
       prisma.employee.findMany({
-        where: { isActive: true },
+        where: { ...companyFilter, isActive: true },
         select: {
           id: true,
           firstName: true,
@@ -196,7 +199,7 @@ export const getAttendanceReport = async (req: AuthRequest, res: Response) => {
         },
       }),
       prisma.attendance.findMany({
-        where: { date: { gte: from, lte: to } },
+        where: { date: { gte: from, lte: to }, ...(req.companyId ? { employee: companyFilter } : {}) },
         select: {
           employeeId: true,
           date: true,
@@ -320,9 +323,12 @@ export const getLeaveReport = async (req: AuthRequest, res: Response) => {
   try {
     const { from, to } = parseRangeParams(req, 12);
 
+    const companyFilter = req.companyId ? { companyId: req.companyId } : {};
+    const employeeRelationFilter = req.companyId ? { employee: companyFilter } : {};
+
     const [leaves, byType, byStatus] = await Promise.all([
       prisma.leave.findMany({
-        where: { startDate: { gte: from, lte: to } },
+        where: { startDate: { gte: from, lte: to }, ...employeeRelationFilter },
         select: {
           employeeId: true,
           type: true,
@@ -335,13 +341,13 @@ export const getLeaveReport = async (req: AuthRequest, res: Response) => {
       }),
       prisma.leave.groupBy({
         by: ['type'],
-        where: { startDate: { gte: from, lte: to } },
+        where: { startDate: { gte: from, lte: to }, ...employeeRelationFilter },
         _sum: { days: true },
         _count: { _all: true },
       }),
       prisma.leave.groupBy({
         by: ['status'],
-        where: { startDate: { gte: from, lte: to } },
+        where: { startDate: { gte: from, lte: to }, ...employeeRelationFilter },
         _count: { _all: true },
       }),
     ]);
@@ -439,8 +445,10 @@ export const getPayrollReport = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'month and year are required' });
     }
 
+    const companyFilter = req.companyId ? { companyId: req.companyId } : {};
+
     const payrolls = await prisma.payroll.findMany({
-      where: { month, year },
+      where: { month, year, ...(req.companyId ? { employee: companyFilter } : {}) },
       include: {
         employee: {
           select: {
@@ -525,6 +533,7 @@ export const getPayrollReport = async (req: AuthRequest, res: Response) => {
       by: ['year', 'month'],
       where: {
         OR: months.map((m) => ({ year: m.year, month: m.month })),
+        ...(req.companyId ? { employee: companyFilter } : {}),
       },
       _sum: { netSalary: true, baseSalary: true, allowances: true },
     });

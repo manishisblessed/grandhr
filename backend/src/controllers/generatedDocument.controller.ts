@@ -61,6 +61,7 @@ export const getMyDocuments = async (req: AuthRequest, res: Response) => {
     const result = await DocumentStorageService.getUserDocuments(userId, {
       documentType: documentType as string,
       employeeId: employeeId as string,
+      companyId: req.companyId,
       page: page ? parseInt(page as string) : undefined,
       limit: limit ? parseInt(limit as string) : undefined,
     });
@@ -140,6 +141,11 @@ const sendDocumentToEmailSchema = z.object({
  */
 export const sendDocumentToEmail = async (req: AuthRequest, res: Response) => {
   try {
+    const allowedRoles = ['COMPANY_ADMIN', 'HR', 'MANAGER'];
+    if (!req.userRole || !allowedRoles.includes(req.userRole)) {
+      return res.status(403).json({ message: 'Insufficient permissions' });
+    }
+
     const data = sendDocumentToEmailSchema.parse(req.body);
 
     const result = await sendDocumentEmail(

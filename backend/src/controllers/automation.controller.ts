@@ -1,10 +1,8 @@
-import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { Response } from 'express';
 import { AutomationService } from '../services/automation.service';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 const createJobSchema = z.object({
   name: z.string().min(1),
@@ -16,19 +14,9 @@ const createJobSchema = z.object({
 // Get all automation jobs
 export const getAutomationJobs = async (req: AuthRequest, res: Response) => {
   try {
-    const userId = req.userId!;
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      include: { company: true },
-    });
-
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-
     const jobs = await prisma.automationJob.findMany({
       where: {
-        companyId: user.companyId || undefined,
+        ...(req.companyId ? { companyId: req.companyId } : {}),
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -42,15 +30,9 @@ export const getAutomationJobs = async (req: AuthRequest, res: Response) => {
 // Create automation job
 export const createAutomationJob = async (req: AuthRequest, res: Response) => {
   try {
-    const userId = req.userId!;
     const data = createJobSchema.parse(req.body);
 
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      include: { company: true },
-    });
-
-    if (!user || !['ADMIN', 'HR'].includes(user.role)) {
+    if (!req.userRole || !['COMPANY_ADMIN', 'HR'].includes(req.userRole)) {
       return res.status(403).json({ message: 'Unauthorized' });
     }
 
@@ -59,7 +41,7 @@ export const createAutomationJob = async (req: AuthRequest, res: Response) => {
 
     const job = await prisma.automationJob.create({
       data: {
-        companyId: user.companyId || undefined,
+        companyId: req.companyId || undefined,
         name: data.name,
         type: data.type,
         schedule: data.schedule,
@@ -80,14 +62,9 @@ export const createAutomationJob = async (req: AuthRequest, res: Response) => {
 // Run automation job manually
 export const runAutomationJob = async (req: AuthRequest, res: Response) => {
   try {
-    const userId = req.userId!;
     const { id } = req.params;
 
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-    });
-
-    if (!user || !['ADMIN', 'HR'].includes(user.role)) {
+    if (!req.userRole || !['COMPANY_ADMIN', 'HR'].includes(req.userRole)) {
       return res.status(403).json({ message: 'Unauthorized' });
     }
 
@@ -97,6 +74,11 @@ export const runAutomationJob = async (req: AuthRequest, res: Response) => {
 
     if (!job) {
       return res.status(404).json({ message: 'Job not found' });
+    }
+
+    // Company ownership check
+    if (req.companyId && job.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
     }
 
     // Update job status
@@ -157,24 +139,29 @@ export const runAutomationJob = async (req: AuthRequest, res: Response) => {
 // Toggle automation job
 export const toggleAutomationJob = async (req: AuthRequest, res: Response) => {
   try {
-    const userId = req.userId!;
     const { id } = req.params;
     const { isActive } = req.body;
 
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-    });
-
-    if (!user || !['ADMIN', 'HR'].includes(user.role)) {
+    if (!req.userRole || !['COMPANY_ADMIN', 'HR'].includes(req.userRole)) {
       return res.status(403).json({ message: 'Unauthorized' });
     }
 
-    const job = await prisma.automationJob.update({
+    const job = await prisma.automationJob.findUnique({ where: { id } });
+    if (!job) {
+      return res.status(404).json({ message: 'Job not found' });
+    }
+
+    // Company ownership check
+    if (req.companyId && job.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
+    const updated = await prisma.automationJob.update({
       where: { id },
       data: { isActive },
     });
 
-    res.json({ message: 'Job updated', job });
+    res.json({ message: 'Job updated', job: updated });
   } catch (error: any) {
     res.status(500).json({ message: error.message || 'Failed to update job' });
   }
@@ -183,15 +170,20 @@ export const toggleAutomationJob = async (req: AuthRequest, res: Response) => {
 // Delete automation job
 export const deleteAutomationJob = async (req: AuthRequest, res: Response) => {
   try {
-    const userId = req.userId!;
     const { id } = req.params;
 
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-    });
-
-    if (!user || !['ADMIN', 'HR'].includes(user.role)) {
+    if (!req.userRole || !['COMPANY_ADMIN', 'HR'].includes(req.userRole)) {
       return res.status(403).json({ message: 'Unauthorized' });
+    }
+
+    const job = await prisma.automationJob.findUnique({ where: { id } });
+    if (!job) {
+      return res.status(404).json({ message: 'Job not found' });
+    }
+
+    // Company ownership check
+    if (req.companyId && job.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
     }
 
     await prisma.automationJob.delete({

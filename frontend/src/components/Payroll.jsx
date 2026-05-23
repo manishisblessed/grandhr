@@ -57,19 +57,19 @@ const Payroll = () => {
                       {payroll.month}/{payroll.year}
                     </td>
                     <td className="px-6 py-4 text-sm">
-                      ${payroll.baseSalary?.toFixed(2) || '0.00'}
+                      ₹{payroll.baseSalary?.toFixed(2) || '0.00'}
                     </td>
                     <td className="px-6 py-4 text-sm">
-                      ${payroll.allowances?.toFixed(2) || '0.00'}
+                      ₹{payroll.allowances?.toFixed(2) || '0.00'}
                     </td>
                     <td className="px-6 py-4 text-sm">
-                      ${payroll.deductions?.toFixed(2) || '0.00'}
+                      ₹{payroll.deductions?.toFixed(2) || '0.00'}
                     </td>
                     <td className="px-6 py-4 text-sm">
-                      ${payroll.tax?.toFixed(2) || '0.00'}
+                      ₹{payroll.tax?.toFixed(2) || '0.00'}
                     </td>
                     <td className="px-6 py-4 text-sm font-semibold">
-                      ${payroll.netSalary?.toFixed(2) || '0.00'}
+                      ₹{payroll.netSalary?.toFixed(2) || '0.00'}
                     </td>
                     <td className="px-6 py-4">
                       <span className={`px-2 py-1 rounded-full text-xs font-medium ${

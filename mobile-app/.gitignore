@@ -6,6 +6,8 @@ dist/
 *.p12
 *.key
 *.mobileprovision
+*.pem
+upload_certificate.pem
 *.orig.*
 web-build/
 .env

@@ -102,19 +102,19 @@ app.use(activityLogger);
 // probes (just confirms the process answers); /readyz pings the DB so a load
 // balancer can avoid routing to a node with a broken Prisma connection.
 app.get('/healthz', (_req, res) => {
-  res.json({ status: 'ok', uptime: process.uptime(), env: env.NODE_ENV });
+  res.json({ status: 'ok', uptime: process.uptime() });
 });
 app.get('/readyz', async (_req, res) => {
   try {
-    await prisma.$queryRawUnsafe('SELECT 1');
+    await prisma.$queryRaw`SELECT 1`;
     res.json({ status: 'ready', db: 'up' });
   } catch (err: any) {
-    res.status(503).json({ status: 'unready', db: 'down', error: err?.message });
+    res.status(503).json({ status: 'unready', db: 'down' });
   }
 });
 // Back-compat alias used by older clients.
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', message: 'GrandHR API is running', env: env.NODE_ENV });
+  res.json({ status: 'ok', message: 'GrandHR API is running' });
 });
 
 // ---- Rate limit the API surface (health endpoints are excluded above).
@@ -142,9 +142,18 @@ app.use('/api/email-templates', emailTemplateRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/push', pushRoutes);
 
+// 404 for unmatched routes
+app.use((_req, res) => {
+  res.status(404).json({ message: 'Route not found' });
+});
+
 // ---- Final error handler. Sentry captures unhandled errors via its automatic
 // instrumentation; this handler turns them into clean JSON for the client and
 // avoids leaking stack traces in production.
+app.use((_req, res) => {
+  res.status(404).json({ message: 'Route not found' });
+});
+
 app.use(
   (err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (env.SENTRY.enabled) {
@@ -158,7 +167,7 @@ app.use(
       console.error(err.stack || err);
     }
     res.status(err.status || 500).json({
-      message: err.message || 'Internal server error',
+      message: env.isProduction ? 'Internal server error' : (err.message || 'Internal server error'),
       ...(env.isProduction ? {} : { stack: err.stack }),
     });
   },

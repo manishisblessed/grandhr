@@ -68,10 +68,11 @@ export default function AdminDashboardNew() {
   const { user } = useAuth();
   const firstName = user?.employee?.firstName || 'there';
 
-  const { data: stats } = useQuery({
+  const { data: dashResponse } = useQuery({
     queryKey: ['dashboard', 'stats'],
     queryFn: dashboardApi.stats,
   });
+  const stats = dashResponse?.stats || dashResponse || {};
   const { data: employeesData, isLoading: empLoading } = useQuery({
     queryKey: ['employees', 'list', { page: 1, limit: 6 }],
     queryFn: () => employeesApi.list({ page: 1, limit: 6 }),
@@ -128,28 +129,28 @@ export default function AdminDashboardNew() {
           icon={Users}
           label="Total employees"
           value={totalEmployees}
-          delta="+12% this quarter"
+          delta={`${employees.length > 0 ? 'Active team members' : 'Add your first employee'}`}
           color="from-violet-500 to-indigo-500"
         />
         <KpiCard
           icon={CalendarCheck2}
           label="Present today"
-          value={stats?.presentToday ?? Math.max(0, totalEmployees - 8)}
-          delta="92% attendance"
+          value={stats?.todayAttendance ?? stats?.presentToday ?? 0}
+          delta={totalEmployees ? `${Math.round(((stats?.todayAttendance ?? 0) / totalEmployees) * 100)}% attendance` : '—'}
           color="from-emerald-500 to-teal-500"
         />
         <KpiCard
           icon={Plane}
-          label="Leave requests"
-          value={stats?.pendingLeaves ?? 7}
-          delta="3 awaiting approval"
+          label="Pending leaves"
+          value={stats?.pendingLeaves ?? 0}
+          delta="Awaiting approval"
           color="from-amber-500 to-orange-500"
         />
         <KpiCard
           icon={Wallet}
-          label="Payroll this month"
-          value={stats?.payrollProcessed ?? '₹14.2L'}
-          delta="On track for 30th"
+          label="Monthly payroll"
+          value={stats?.monthlyPayrolls != null ? `₹${Number(stats.monthlyPayrolls).toLocaleString('en-IN')}` : (stats?.payrollProcessed ?? '₹0')}
+          delta="This month"
           color="from-pink-500 to-rose-500"
         />
       </div>
@@ -318,7 +319,7 @@ export default function AdminDashboardNew() {
                       </p>
                     </div>
                     <Badge variant="outline" className="hidden sm:inline-flex">
-                      {e.designation || e.user?.role || 'EMPLOYEE'}
+                      {e.designation?.name || e.designation || e.user?.role || 'EMPLOYEE'}
                     </Badge>
                     <p className="hidden md:block text-xs text-muted-foreground">
                       Joined {formatDate(e.joiningDate || e.createdAt)}

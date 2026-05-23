@@ -1,8 +1,6 @@
 import { Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { AuthRequest } from '../middleware/auth.middleware';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 /**
  * Get all notifications for the current user
@@ -123,6 +121,11 @@ export const clearAllNotifications = async (req: AuthRequest, res: Response) => 
  */
 export const createNotification = async (req: AuthRequest, res: Response) => {
   try {
+    const allowedRoles = ['COMPANY_ADMIN', 'HR'];
+    if (!req.userRole || !allowedRoles.includes(req.userRole)) {
+      return res.status(403).json({ message: 'Insufficient permissions' });
+    }
+
     const { userId, title, message, type = 'INFO', link } = req.body;
 
     if (!userId || !title || !message) {

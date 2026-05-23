@@ -169,7 +169,9 @@ function MonthCard({ month, year, slip, onClick }) {
           <p className="font-display font-bold">{year}</p>
         </div>
         {slip ? (
-          <Badge variant="success">Paid</Badge>
+          <Badge variant={slip.status === 'PAID' ? 'success' : slip.status === 'PENDING' ? 'warning' : 'outline'}>
+            {slip.status || 'Paid'}
+          </Badge>
         ) : isFuture ? (
           <Badge variant="outline">—</Badge>
         ) : (
@@ -216,7 +218,7 @@ function PayslipDialog({ slip, onClose }) {
   };
 
   const totalEarnings = (slip.baseSalary || 0) + (slip.allowances || 0);
-  const totalDeductions = (slip.deductions || 0) + (slip.tax || 0);
+  const totalDeductions = (slip.deductions || 0) + (slip.tax || 0) + (slip.pf || 0) + (slip.esi || 0) + (slip.pt || 0) + (slip.tds || 0);
 
   return (
     <div className="flex flex-col max-h-[90vh]">

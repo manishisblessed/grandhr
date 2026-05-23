@@ -17,11 +17,11 @@ router.use(authenticate);
 // Get all notifications for user
 router.get('/', getNotifications);
 
-// Mark single notification as read
-router.put('/:id/read', markAsRead);
-
 // Mark all notifications as read
 router.put('/read-all', markAllAsRead);
+
+// Mark single notification as read
+router.put('/:id/read', markAsRead);
 
 // Delete single notification
 router.delete('/:id', deleteNotification);

@@ -1,13 +1,11 @@
 import { Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import mammoth from 'mammoth';
 import Handlebars from 'handlebars';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { sendDocumentEmail } from '../utils/email.util';
 import { uploadFile } from '../services/cloudinary.service';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 // ----- Helpers -----
 

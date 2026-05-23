@@ -1,12 +1,10 @@
-import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
 import { sendRenderedEmail } from '../utils/email.util';
 import { renderPayslipReadyEmail } from '../utils/email-templates';
 import { createNotificationHelper } from './notification.controller';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 const MONTH_LABELS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -141,9 +139,12 @@ export const generatePayroll = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'Month and year are required' });
     }
 
-    // Get all active employees
+    // Get all active employees scoped to the requesting user's company
     const employees = await prisma.employee.findMany({
-      where: { isActive: true },
+      where: {
+        isActive: true,
+        ...(req.companyId ? { companyId: req.companyId } : {}),
+      },
     });
 
     const payrolls = [];
@@ -206,6 +207,9 @@ export const getPayrolls = async (req: AuthRequest, res: Response) => {
     if (month) where.month = parseInt(month as string);
     if (year) where.year = parseInt(year as string);
     if (employeeId) where.employeeId = employeeId;
+    if (req.companyId) {
+      where.employee = { companyId: req.companyId };
+    }
 
     const [payrolls, total] = await Promise.all([
       prisma.payroll.findMany({
@@ -309,6 +313,11 @@ export const getPayrollById = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Payroll not found' });
     }
 
+    // Company ownership check
+    if (req.companyId && payroll.employee.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
     // Check if user has access (own payroll or any HR-level role)
     const HR_ROLES = ['SUPER_ADMIN', 'COMPANY_ADMIN', 'HR', 'MANAGER'];
     if (!HR_ROLES.includes(userRole) && payroll.employee.userId !== userId) {
@@ -321,33 +330,68 @@ export const getPayrollById = async (req: AuthRequest, res: Response) => {
   }
 };
 
+const updatePayrollSchema = z.object({
+  status: z.string().optional(),
+  baseSalary: z.number().optional(),
+  allowances: z.number().optional(),
+  deductions: z.number().optional(),
+  tax: z.number().optional(),
+  pf: z.number().optional(),
+  esi: z.number().optional(),
+  pt: z.number().optional(),
+  tds: z.number().optional(),
+  notes: z.string().optional(),
+});
+
 export const updatePayroll = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const updateData = req.body;
+    const updateData = updatePayrollSchema.parse(req.body);
 
-    const previous = await prisma.payroll.findUnique({ where: { id } });
+    const previous = await prisma.payroll.findUnique({
+      where: { id },
+      include: { employee: { select: { companyId: true } } },
+    });
     if (!previous) {
       return res.status(404).json({ message: 'Payroll not found' });
     }
 
+    // Company ownership check
+    if (req.companyId && previous.employee.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
+    // Locked check
+    if (previous.isLocked) {
+      return res.status(400).json({ message: 'This payroll record is locked and cannot be modified' });
+    }
+
     // Recalculate net salary if financial fields are updated
+    const financialUpdate: any = { ...updateData };
     if (
       updateData.baseSalary !== undefined ||
       updateData.allowances !== undefined ||
       updateData.deductions !== undefined ||
-      updateData.tax !== undefined
+      updateData.tax !== undefined ||
+      updateData.pf !== undefined ||
+      updateData.esi !== undefined ||
+      updateData.pt !== undefined ||
+      updateData.tds !== undefined
     ) {
       const baseSalary = updateData.baseSalary ?? previous.baseSalary;
       const allowances = updateData.allowances ?? previous.allowances;
       const deductions = updateData.deductions ?? previous.deductions;
       const tax = updateData.tax ?? previous.tax;
-      updateData.netSalary = baseSalary + allowances - deductions - tax;
+      const pf = updateData.pf ?? (previous as any).pf ?? 0;
+      const esi = updateData.esi ?? (previous as any).esi ?? 0;
+      const pt = updateData.pt ?? (previous as any).pt ?? 0;
+      const tds = updateData.tds ?? (previous as any).tds ?? 0;
+      financialUpdate.netSalary = baseSalary + allowances - deductions - tax - (pf || 0) - (esi || 0) - (pt || 0) - (tds || 0);
     }
 
     const payroll = await prisma.payroll.update({
       where: { id },
-      data: updateData,
+      data: financialUpdate,
       include: {
         employee: {
           select: {
@@ -373,6 +417,9 @@ export const updatePayroll = async (req: AuthRequest, res: Response) => {
       payroll,
     });
   } catch (error: any) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ message: 'Validation error', errors: error.errors });
+    }
     res.status(500).json({ message: error.message || 'Failed to update payroll' });
   }
 };

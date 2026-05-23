@@ -71,8 +71,10 @@ Company "Acme Corp" with fake data.
 ### Devices (Play Store)
 
 - Phone screenshots (at least 2, max 8).
-- 7" tablet (optional).
-- 10" tablet (optional).
+- 7" tablet (optional) — generated via `npm run assets:tablet-screenshots` →
+  `assets/play-store/tablet-7in/`.
+- 10" tablet (optional) — generated via `npm run assets:tablet-screenshots` →
+  `assets/play-store/tablet-10in/`.
 
 ## Content rating / questionnaire answers
 

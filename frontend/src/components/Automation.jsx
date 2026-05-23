@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import HRLayout from './HRLayout';
 import { api } from '../utils/api';
 
 const Automation = () => {
@@ -108,17 +107,14 @@ const Automation = () => {
 
   if (loading) {
     return (
-      <HRLayout>
-        <div className="flex items-center justify-center min-h-[400px]">
-          <div className="text-gray-600 text-xl">Loading automation jobs...</div>
-        </div>
-      </HRLayout>
+      <div className="flex items-center justify-center min-h-[400px]">
+        <div className="text-gray-600 text-xl">Loading automation jobs...</div>
+      </div>
     );
   }
 
   return (
-    <HRLayout>
-      <div className="space-y-6">
+    <div className="space-y-6">
         <div className="flex justify-between items-center">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Automation</h1>
@@ -274,8 +270,7 @@ const Automation = () => {
             </div>
           </div>
         )}
-      </div>
-    </HRLayout>
+    </div>
   );
 };
 

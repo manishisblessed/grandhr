@@ -23,10 +23,9 @@ const Leaves = () => {
   const { showSuccess, showError, showWarning } = useToast();
   const hrUser = JSON.parse(localStorage.getItem('hr_user') || 'null');
   const isHR =
-    hrUser?.role === 'ADMIN' ||
+    hrUser?.role === 'COMPANY_ADMIN' ||
     hrUser?.role === 'HR' ||
-    hrUser?.role === 'MANAGER' ||
-    hrUser?.role === 'COMPANY_ADMIN';
+    hrUser?.role === 'MANAGER';
 
   useEffect(() => {
     fetchLeaves();

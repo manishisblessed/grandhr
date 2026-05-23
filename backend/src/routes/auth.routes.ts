@@ -7,10 +7,17 @@ const router = express.Router();
 
 router.post('/register', authLimiter, register);
 router.post('/login', authLimiter, login);
+router.post('/logout', authenticate, (_req, res) => {
+  res.json({ message: 'Logged out successfully' });
+});
 router.get('/profile', authenticate, getProfile);
 router.put('/profile', authenticate, updateProfile);
 router.post('/forgot-password', sensitiveLimiter, forgotPassword);
 router.post('/reset-password', sensitiveLimiter, resetPassword);
 router.post('/forgot-username', sensitiveLimiter, forgotUsername);
+
+router.post('/logout', authenticate, (_req, res) => {
+  res.json({ message: 'Logged out successfully' });
+});
 
 export default router;

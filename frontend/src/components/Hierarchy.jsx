@@ -16,7 +16,7 @@ const Hierarchy = () => {
     }
   });
   const [employees, setEmployees] = useState(new Map());
-  const [companyName, setCompanyName] = useState('Abheepay');
+  const [companyName, setCompanyName] = useState('My Company');
   const [companyLogo, setCompanyLogo] = useState(null);
   const [selectedFileName, setSelectedFileName] = useState(null);
   const [editingEmployeeId, setEditingEmployeeId] = useState(null);
@@ -84,7 +84,7 @@ const Hierarchy = () => {
             }
           },
           employees: [],
-          companyName: 'Abheepay',
+          companyName: 'My Company',
           companyLogo: null,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
@@ -118,7 +118,7 @@ const Hierarchy = () => {
             }
           },
           employees: [],
-          companyName: 'Abheepay',
+          companyName: 'My Company',
           companyLogo: null,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
@@ -322,7 +322,7 @@ const Hierarchy = () => {
             name: 'My Hierarchy',
             hierarchy: loadedHierarchy,
             employees: Array.from(loadedEmployees.entries()),
-            companyName: localStorage.getItem('hierarchyCompanyName') || 'Abheepay',
+            companyName: localStorage.getItem('hierarchyCompanyName') || 'My Company',
             companyLogo: localStorage.getItem('hierarchyCompanyLogo') || null,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
@@ -416,7 +416,7 @@ const Hierarchy = () => {
               
               setHierarchy(loadedHierarchy);
               setEmployees(loadedEmployees);
-              setCompanyName(currentHierarchyData.companyName || 'Abheepay');
+              setCompanyName(currentHierarchyData.companyName || 'My Company');
               setCompanyLogo(currentHierarchyData.companyLogo || null);
               
               // Update storage if we filtered out empty hierarchies
@@ -1881,7 +1881,7 @@ const Hierarchy = () => {
             name: hierarchyName,
             hierarchy: data.hierarchy,
             employees: Array.from(employeesMap.entries()),
-            companyName: data.companyName || companyName || 'Abheepay',
+            companyName: data.companyName || companyName || 'My Company',
             companyLogo: data.companyLogo || companyLogo || null,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
@@ -2243,7 +2243,7 @@ const Hierarchy = () => {
         }
       },
       employees: [],
-      companyName: 'Abheepay',
+      companyName: 'My Company',
       companyLogo: null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
@@ -2290,7 +2290,7 @@ const Hierarchy = () => {
     setCurrentHierarchyId(hierarchyId);
     setHierarchy(loadedHierarchy);
     setEmployees(loadedEmployees);
-    setCompanyName(selectedHierarchy.companyName || 'Abheepay');
+    setCompanyName(selectedHierarchy.companyName || 'My Company');
     setCompanyLogo(selectedHierarchy.companyLogo || null);
     saveAllHierarchies(hierarchies, hierarchyId);
   };

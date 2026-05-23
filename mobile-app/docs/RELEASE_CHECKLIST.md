@@ -33,6 +33,14 @@ Work top-to-bottom. Nothing ships until every box is ticked.
     which is white).
   - `assets/splash.png` — full logo centered on white.
   - `assets/favicon.png` — 48×48, white tile with logomark.
+- [ ] `npm run assets:feature` executed; inspect:
+  - `assets/feature-graphic.png` — 1024×500 Play Store feature graphic,
+    opaque, critical content inside the center 924×400 safe zone.
+- [ ] `npm run assets:tablet-screenshots` executed; inspect:
+  - `assets/play-store/tablet-7in/tablet-{01..05}-*.png` — 1600×900 (16:9).
+  - `assets/play-store/tablet-10in/tablet-{01..05}-*.png` — 2560×1440 (16:9).
+  - Five marketing screens (Dashboard, Leave, Payslip, Admin, Settings)
+    rendered from a single vector source.
 - [ ] Source logo committed at `assets/source.jpeg` (full brand lockup) so any
       contributor can rebuild the asset set deterministically.
 
@@ -94,7 +102,9 @@ GrandHR. Follow top-to-bottom. All commands run from `mobile-app/`.
 ### A.1 One-time Play Console setup
 
 1. Create the app in Google Play Console → **Create app**. Package
-   name **must be** `com.grandhr.mobile` (matches `app.json`).
+   name **must be** `in.grandhr.hrms` (matches `app.json` →
+   `android.package` and `ios.bundleIdentifier`). The package name
+   cannot be changed after the Play Console app is created.
 2. Pick the default language, confirm it is a free app, confirm it
    targets adults and complies with Play policies.
 3. Play Console → **Setup → App access**: provide the review
@@ -162,7 +172,8 @@ at https://expo.dev/accounts/shahworks/projects/grandhr-mobile/builds.
 
 - [ ] Data safety answers match `docs/DATA_SAFETY.md` exactly.
 - [ ] Store listing text + screenshots match `docs/STORE_LISTING.md`.
-- [ ] Feature graphic (1024×500 PNG/JPEG) uploaded.
+- [ ] Feature graphic (1024×500 PNG/JPEG) uploaded — produced by
+      `npm run assets:feature` → `assets/feature-graphic.png`.
 - [ ] Privacy policy URL returns 200 and contains the full text
       from `docs/PRIVACY_POLICY.md`.
 - [ ] Account deletion URL returns 200 and describes the in-app +

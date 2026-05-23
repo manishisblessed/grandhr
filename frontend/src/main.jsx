@@ -136,6 +136,14 @@ ReactDOM.createRoot(document.getElementById('root')).render(
                         <Route path="/hr/notifications" element={<NotificationsPage />} />
                         <Route path="/hr/templates" element={<TemplateStudio />} />
                         <Route path="/hr/email-studio" element={<EmailStudio />} />
+                        <Route path="/hr/salary-slip" element={<SalarySlip />} />
+                        <Route path="/hr/offer-letter" element={<OfferLetter />} />
+                        <Route path="/hr/appointment-letter" element={<AppointmentLetter />} />
+                        <Route path="/hr/increment-letter" element={<IncrementLetter />} />
+                        <Route path="/hr/termination-letter" element={<TerminationLetter />} />
+                        <Route path="/hr/relieving-letter" element={<RelievingLetter />} />
+                        <Route path="/hr/warning-letter" element={<WarningLetter />} />
+                        <Route path="/hr/experience-letter" element={<ExperienceLetter />} />
                       </Route>
 
                       {/* Employee shell */}
@@ -167,16 +175,18 @@ ReactDOM.createRoot(document.getElementById('root')).render(
                         }
                       />
 
-                      {/* Document tools (existing pages) */}
+                      {/* Redirects from old document paths to new /hr/ paths */}
+                      <Route path="/offer-letter" element={<Navigate to="/hr/offer-letter" replace />} />
+                      <Route path="/salary-slip" element={<Navigate to="/hr/salary-slip" replace />} />
+                      <Route path="/appointment-letter" element={<Navigate to="/hr/appointment-letter" replace />} />
+                      <Route path="/increment-letter" element={<Navigate to="/hr/increment-letter" replace />} />
+                      <Route path="/relieving-letter" element={<Navigate to="/hr/relieving-letter" replace />} />
+                      <Route path="/termination-letter" element={<Navigate to="/hr/termination-letter" replace />} />
+                      <Route path="/warning-letter" element={<Navigate to="/hr/warning-letter" replace />} />
+                      <Route path="/experience-letter" element={<Navigate to="/hr/experience-letter" replace />} />
+
+                      {/* Other pages still under AppLayout */}
                       <Route element={<AppLayout />}>
-                        <Route path="/offer-letter" element={<RoleRoute roles={['HR', 'COMPANY_ADMIN', 'SUPER_ADMIN', 'MANAGER']}><OfferLetter /></RoleRoute>} />
-                        <Route path="/salary-slip" element={<RoleRoute roles={['HR', 'COMPANY_ADMIN', 'SUPER_ADMIN', 'MANAGER']}><SalarySlip /></RoleRoute>} />
-                        <Route path="/appointment-letter" element={<RoleRoute roles={['HR', 'COMPANY_ADMIN', 'SUPER_ADMIN', 'MANAGER']}><AppointmentLetter /></RoleRoute>} />
-                        <Route path="/increment-letter" element={<RoleRoute roles={['HR', 'COMPANY_ADMIN', 'SUPER_ADMIN', 'MANAGER']}><IncrementLetter /></RoleRoute>} />
-                        <Route path="/relieving-letter" element={<RoleRoute roles={['HR', 'COMPANY_ADMIN', 'SUPER_ADMIN', 'MANAGER']}><RelievingLetter /></RoleRoute>} />
-                        <Route path="/termination-letter" element={<RoleRoute roles={['HR', 'COMPANY_ADMIN', 'SUPER_ADMIN', 'MANAGER']}><TerminationLetter /></RoleRoute>} />
-                        <Route path="/warning-letter" element={<RoleRoute roles={['HR', 'COMPANY_ADMIN', 'SUPER_ADMIN', 'MANAGER']}><WarningLetter /></RoleRoute>} />
-                        <Route path="/experience-letter" element={<RoleRoute roles={['HR', 'COMPANY_ADMIN', 'SUPER_ADMIN', 'MANAGER']}><ExperienceLetter /></RoleRoute>} />
                         <Route path="/hierarchy" element={<RoleRoute><Hierarchy /></RoleRoute>} />
                         <Route path="/solutions" element={<Solutions />} />
                         <Route path="/features" element={<Features />} />

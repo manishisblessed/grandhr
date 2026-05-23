@@ -1,10 +1,8 @@
 import { Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { sendRenderedEmail } from '../utils/email.util';
 import { EMAIL_TEMPLATES, findEmailTemplate } from '../utils/email-templates';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 /**
  * GET /api/email-templates

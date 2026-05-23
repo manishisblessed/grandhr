@@ -10,7 +10,7 @@ import { authenticate, authorize } from '../middleware/auth.middleware';
 
 const router = express.Router();
 
-router.post('/', authenticate, authorize('ADMIN', 'HR', 'MANAGER'), createReview);
+router.post('/', authenticate, authorize('COMPANY_ADMIN', 'HR', 'MANAGER'), createReview);
 router.get('/', authenticate, getReviews);
 router.get('/my-reviews', authenticate, getMyReviews);
 router.get('/:id', authenticate, getReviewById);

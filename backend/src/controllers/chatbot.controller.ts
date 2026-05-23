@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { AuthRequest } from '../middleware/auth.middleware';
 import { ChatbotService, ChatbotType } from '../services/chatbot.service';
 
 /**
@@ -12,8 +13,8 @@ export class ChatbotController {
    */
   static async processMessage(req: Request, res: Response) {
     try {
-      const userId = (req as any).user?.id;
-      const companyId = (req as any).user?.companyId || null;
+      const userId = (req as AuthRequest).userId;
+      const companyId = (req as AuthRequest).companyId || null;
       const { chatbotType, message } = req.body;
 
       if (!userId) {

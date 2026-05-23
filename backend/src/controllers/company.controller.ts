@@ -1,10 +1,8 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import { PrismaClient } from '@prisma/client';
 import { generateToken } from '../utils/jwt.util';
 import { z } from 'zod';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 const companyRegisterSchema = z.object({
   company: z.object({
@@ -105,8 +103,7 @@ export const registerCompany = async (req: Request, res: Response) => {
         },
       });
 
-      // Hash admin password
-      const hashedPassword = await bcrypt.hash(adminData.password, 10);
+      const hashedPassword = await bcrypt.hash(adminData.password, 12);
 
       // Generate employee ID for admin
       const empId = `ADM${Date.now()}`;
@@ -123,7 +120,9 @@ export const registerCompany = async (req: Request, res: Response) => {
               employeeId: empId,
               firstName: adminData.firstName,
               lastName: adminData.lastName,
+              email: adminData.email,
               companyId: company.id,
+              joiningDate: new Date(),
             },
           },
         },
@@ -132,11 +131,20 @@ export const registerCompany = async (req: Request, res: Response) => {
         },
       });
 
+      const now = new Date();
+      await tx.leavePolicy.createMany({
+        data: [
+          { companyId: company.id, name: 'Casual Leave', leaveType: 'CASUAL_LEAVE', maxDays: 12, carryForward: false, effectiveFrom: now },
+          { companyId: company.id, name: 'Sick Leave', leaveType: 'SICK_LEAVE', maxDays: 12, carryForward: false, effectiveFrom: now },
+          { companyId: company.id, name: 'Earned Leave', leaveType: 'EARNED_LEAVE', maxDays: 15, carryForward: true, maxCarryForward: 5, effectiveFrom: now },
+          { companyId: company.id, name: 'Loss of Pay', leaveType: 'LOP', maxDays: 365, carryForward: false, requiresApproval: true, effectiveFrom: now },
+        ],
+      }).catch(() => {});
+
       return { company, user };
     });
 
-    // Generate token for the admin user
-    const token = generateToken(result.user.id, result.user.role);
+    const token = generateToken(result.user.id, result.user.role, result.company.id);
 
     res.status(201).json({
       message: 'Company registered successfully',

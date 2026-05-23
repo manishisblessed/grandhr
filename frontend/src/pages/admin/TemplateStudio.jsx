@@ -5,6 +5,7 @@ import { useDropzone } from 'react-dropzone';
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
+import DOMPurify from 'dompurify';
 import { toast } from 'sonner';
 import {
   Sparkles,
@@ -628,7 +629,7 @@ function SendDialogBody({ template, onClose }) {
               </div>
               <div
                 className="prose prose-sm dark:prose-invert max-w-none p-4 max-h-64 overflow-y-auto"
-                dangerouslySetInnerHTML={{ __html: previewHtml }}
+                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(previewHtml || '') }}
               />
             </motion.div>
           )}

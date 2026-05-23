@@ -1,14 +1,15 @@
 import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { AuthRequest } from '../middleware/auth.middleware';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
 
 export const getAdminDashboard = async (req: AuthRequest, res: Response) => {
   try {
     const today = new Date();
     const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
     const startOfYear = new Date(today.getFullYear(), 0, 1);
+
+    const companyFilter = req.companyId ? { companyId: req.companyId } : {};
+    const employeeRelationFilter = req.companyId ? { employee: { companyId: req.companyId } } : {};
 
     const [
       totalEmployees,
@@ -18,22 +19,25 @@ export const getAdminDashboard = async (req: AuthRequest, res: Response) => {
       monthlyPayrolls,
       recentEmployees,
     ] = await Promise.all([
-      prisma.employee.count(),
-      prisma.employee.count({ where: { isActive: true } }),
-      prisma.leave.count({ where: { status: 'PENDING' } }),
+      prisma.employee.count({ where: companyFilter }),
+      prisma.employee.count({ where: { ...companyFilter, isActive: true } }),
+      prisma.leave.count({ where: { status: 'PENDING', ...employeeRelationFilter } }),
       prisma.attendance.count({
         where: {
           date: today,
-          status: 'PRESENT',
+          status: { in: ['PRESENT', 'LATE', 'HALF_DAY'] },
+          ...employeeRelationFilter,
         },
       }),
       prisma.payroll.count({
         where: {
           year: today.getFullYear(),
           month: today.getMonth() + 1,
+          ...employeeRelationFilter,
         },
       }),
       prisma.employee.findMany({
+        where: companyFilter,
         take: 5,
         orderBy: { createdAt: 'desc' },
         include: {
@@ -50,13 +54,14 @@ export const getAdminDashboard = async (req: AuthRequest, res: Response) => {
     // Department-wise employee count
     const departmentStats = await prisma.employee.groupBy({
       by: ['departmentId'],
-      where: { isActive: true },
+      where: { ...companyFilter, isActive: true },
       _count: true,
     });
 
     // Leave status breakdown
     const leaveStats = await prisma.leave.groupBy({
       by: ['status'],
+      where: employeeRelationFilter,
       _count: true,
     });
 

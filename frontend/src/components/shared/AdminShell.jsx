@@ -52,9 +52,14 @@ const baseNavItems = [
     items: [
       { to: '/hr/templates', label: 'Template Studio', icon: Sparkles, badge: 'NEW' },
       { to: '/hr/email-studio', label: 'Email Studio', icon: Mail, badge: 'NEW' },
-      { to: '/offer-letter', label: 'Offer letters', icon: FileText },
-      { to: '/appointment-letter', label: 'Appointment letters', icon: FileText },
-      { to: '/salary-slip', label: 'Salary slips', icon: FileText },
+      { to: '/hr/salary-slip', label: 'Salary Slip', icon: FileText },
+      { to: '/hr/offer-letter', label: 'Offer Letter', icon: FileText },
+      { to: '/hr/appointment-letter', label: 'Appointment Letter', icon: FileText },
+      { to: '/hr/increment-letter', label: 'Increment Letter', icon: FileText },
+      { to: '/hr/relieving-letter', label: 'Relieving Letter', icon: FileText },
+      { to: '/hr/termination-letter', label: 'Termination Letter', icon: FileText },
+      { to: '/hr/warning-letter', label: 'Warning Letter', icon: FileText },
+      { to: '/hr/experience-letter', label: 'Experience Letter', icon: FileText },
     ],
   },
   {

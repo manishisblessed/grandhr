@@ -1,7 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import prisma from '../lib/prisma';
 import { AutomationService } from './automation.service';
-
-const prisma = new PrismaClient();
 
 /**
  * Job Scheduler Service - Runs automation jobs based on schedule

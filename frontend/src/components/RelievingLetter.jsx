@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import Layout from './Layout';
+
 import { formatDate, addCompanyLetterheadPdf } from '../utils/pdfUtils';
 import { companyLetterheadHtml } from '../utils/letterheadHtml';
 import { jsPDF } from 'jspdf';
@@ -315,7 +315,11 @@ const RelievingLetter = () => {
   };
 
   return (
-    <Layout title="Relieving Letter Generator" description="Generate professional relieving letters" icon="👋">
+    <div className="space-y-6">
+      <div className="mb-6">
+        <h1 className="text-3xl font-bold text-gray-900">👋 Relieving Letter Generator</h1>
+        <p className="text-gray-600 mt-1">Generate professional relieving letters</p>
+      </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="space-y-6">
           {/* Company Selection */}
@@ -509,7 +513,7 @@ const RelievingLetter = () => {
           </div>
         </div>
       )}
-    </Layout>
+    </div>
   );
 };
 

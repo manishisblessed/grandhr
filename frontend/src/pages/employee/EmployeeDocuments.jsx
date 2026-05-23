@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
+import DOMPurify from 'dompurify';
 import { FileText, Eye, Download, Search } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/card';
 import { Input } from '../../components/ui/input';
@@ -26,7 +27,7 @@ export default function EmployeeDocuments() {
   });
   const docs = data?.documents || [];
   const filtered = docs.filter((d) =>
-    !search || d.title.toLowerCase().includes(search.toLowerCase())
+    !search || (d.title || '').toLowerCase().includes(search.toLowerCase())
   );
 
   const downloadHtml = (doc) => {
@@ -121,7 +122,7 @@ export default function EmployeeDocuments() {
               <DialogHeader>
                 <DialogTitle>{active.title}</DialogTitle>
               </DialogHeader>
-              <div className="prose prose-sm dark:prose-invert max-w-none mt-4" dangerouslySetInnerHTML={{ __html: active.content }} />
+              <div className="prose prose-sm dark:prose-invert max-w-none mt-4" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(active.content || '') }} />
               <div className="flex justify-end gap-2 pt-4 border-t mt-6">
                 <Button variant="outline" onClick={() => setActive(null)}>Close</Button>
                 <Button variant="gradient" onClick={() => downloadHtml(active)}>
