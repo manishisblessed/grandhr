@@ -58,12 +58,45 @@ export const getAdminDashboard = async (req: AuthRequest, res: Response) => {
       _count: true,
     });
 
+    // Resolve department names so the frontend can label the pie chart.
+    const departments = await prisma.department.findMany({
+      where: companyFilter,
+      select: { id: true, name: true },
+    });
+    const deptNameById = new Map(departments.map((d) => [d.id, d.name]));
+
     // Leave status breakdown
     const leaveStats = await prisma.leave.groupBy({
       by: ['status'],
       where: employeeRelationFilter,
       _count: true,
     });
+
+    // Attendance trend for the last 7 days (real present-ish counts per day).
+    const sevenDaysAgo = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6);
+    const trendRows = await prisma.attendance.findMany({
+      where: {
+        date: { gte: sevenDaysAgo },
+        status: { in: ['PRESENT', 'LATE', 'HALF_DAY'] },
+        ...employeeRelationFilter,
+      },
+      select: { date: true },
+    });
+
+    const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    const buckets = new Map<string, { day: string; present: number }>();
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6 + i);
+      buckets.set(dayKey(d), {
+        day: d.toLocaleDateString('en-US', { weekday: 'short' }),
+        present: 0,
+      });
+    }
+    for (const row of trendRows) {
+      const b = buckets.get(dayKey(new Date(row.date)));
+      if (b) b.present += 1;
+    }
+    const attendanceTrend = Array.from(buckets.values());
 
     res.json({
       stats: {
@@ -75,12 +108,14 @@ export const getAdminDashboard = async (req: AuthRequest, res: Response) => {
       },
       departmentStats: departmentStats.map((d) => ({
         departmentId: d.departmentId || null,
+        name: d.departmentId ? deptNameById.get(d.departmentId) || 'Unassigned' : 'Unassigned',
         count: d._count,
       })),
       leaveStats: leaveStats.map((l) => ({
         status: l.status,
         count: l._count,
       })),
+      attendanceTrend,
       recentEmployees,
     });
   } catch (error: any) {

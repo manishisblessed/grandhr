@@ -67,6 +67,7 @@ const baseNavItems = [
     items: [
       { to: '/hr/automation', label: 'Automation', icon: Bot },
       { to: '/hr/notifications', label: 'Notifications', icon: Bell },
+      { to: '/hr/security', label: 'Security', icon: ShieldCheck },
       { to: '/hr/mobile-app', label: 'Mobile app', icon: Smartphone, badge: 'NEW' },
       { to: '/hr/support', label: 'Support', icon: LifeBuoy },
       { to: '/super-admin', label: 'Super Admin', icon: ShieldCheck, superAdminOnly: true },

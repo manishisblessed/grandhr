@@ -2,12 +2,14 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../utils/api';
 import Layout from './Layout';
+import Turnstile, { captchaEnabled } from './shared/Turnstile';
 
 const ForgotPassword = () => {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
+  const [captchaToken, setCaptchaToken] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -15,7 +17,7 @@ const ForgotPassword = () => {
     setLoading(true);
 
     try {
-      await api.post('/auth/forgot-password', { email });
+      await api.post('/auth/forgot-password', { email, captchaToken: captchaToken || undefined });
       setSent(true);
     } catch (err) {
       setError(err.response?.data?.message || 'Something went wrong. Please try again.');
@@ -87,10 +89,12 @@ const ForgotPassword = () => {
               />
             </div>
 
+            <Turnstile onToken={setCaptchaToken} className="flex justify-center" />
+
             <button
               type="submit"
               className="btn-primary w-full"
-              disabled={loading}
+              disabled={loading || (captchaEnabled && !captchaToken)}
             >
               {loading ? (
                 <span className="flex items-center justify-center gap-2">

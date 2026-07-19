@@ -6,7 +6,9 @@ import { Telemetry } from './telemetry';
 const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 15000,
-  headers: { 'Content-Type': 'application/json' },
+  // `X-App-Client: mobile` marks this as a native client so the backend exempts
+  // it from the browser-only Turnstile CAPTCHA (login/register/forgot).
+  headers: { 'Content-Type': 'application/json', 'X-App-Client': 'mobile' },
 });
 
 let logoutCallback: (() => void) | null = null;

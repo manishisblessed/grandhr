@@ -1,41 +1,10 @@
-import axios from 'axios';
-
-const API_URL = import.meta.env.VITE_API_URL || '/api';
-
-const api = axios.create({
-  baseURL: API_URL,
-  headers: {
-    'Content-Type': 'application/json',
-  },
-});
-
-// Add token to requests
-api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('hr_token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => {
-    return Promise.reject(error);
-  }
-);
-
-// Handle auth errors
-api.interceptors.response.use(
-  (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      localStorage.removeItem('hr_token');
-      localStorage.removeItem('hr_user');
-      // Don't redirect automatically - let components handle it
-    }
-    return Promise.reject(error);
-  }
-);
+// Deprecated location — unified onto the single primary Axios client in
+// `src/api/client.js`. Keeping one instance means every request shares the same
+// interceptor stack: cookie + Bearer auth, CSRF double-submit header, and the
+// single-flight silent token refresh (critical now that access tokens are
+// short-lived). This file remains only as a backwards-compatible re-export for
+// the many components that still `import api from '../utils/api'`.
+import api, { unwrap, readCookie, TOKEN_KEY, USER_KEY, setUnauthorizedHandler } from '../api/client';
 
 export default api;
-export { api };
-
+export { api, unwrap, readCookie, TOKEN_KEY, USER_KEY, setUnauthorizedHandler };

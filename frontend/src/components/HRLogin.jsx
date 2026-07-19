@@ -11,9 +11,26 @@ const HRLogin = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  // MFA second step
+  const [mfaToken, setMfaToken] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
   const navigate = useNavigate();
   const { setUser } = useAuth();
   const { showSuccess, showError } = useToast();
+
+  const completeLogin = (user, token) => {
+    localStorage.setItem('hr_token', token);
+    localStorage.setItem('hr_user', JSON.stringify(user));
+    setUser(user);
+    showSuccess(`Welcome back, ${user?.employee?.firstName || user?.email}!`);
+    if (user?.role === 'SUPER_ADMIN') {
+      navigate('/super-admin');
+    } else if (user?.role === 'EMPLOYEE') {
+      navigate('/employee/dashboard');
+    } else {
+      navigate('/hr/dashboard');
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -22,33 +39,26 @@ const HRLogin = () => {
 
     try {
       const response = await api.post('/auth/login', { email, password });
-      const { user, token } = response.data || {};
+      const data = response.data || {};
 
-      // Only treat as success when we have a 2xx response with token and user
+      // MFA challenge — collect a code before we get a session.
+      if (data.mfaRequired && data.mfaToken) {
+        setMfaToken(data.mfaToken);
+        setLoading(false);
+        return;
+      }
+
+      const { user, token } = data;
       const ok = response.status >= 200 && response.status < 300 && token && user;
       if (!ok) {
-        const msg = response.data?.message || 'Login failed. Please check your credentials.';
+        const msg = data?.message || 'Login failed. Please check your credentials.';
         setError(msg);
         showError(msg);
         setLoading(false);
         return;
       }
 
-      // Store HR auth in localStorage AND update AuthContext so protected routes work
-      localStorage.setItem('hr_token', token);
-      localStorage.setItem('hr_user', JSON.stringify(user));
-      setUser(user);
-
-      showSuccess(`Welcome back, ${user?.employee?.firstName || user?.email}!`);
-      
-      // Navigate based on role
-      if (user?.role === 'SUPER_ADMIN') {
-        navigate('/super-admin');
-      } else if (user?.role === 'EMPLOYEE') {
-        navigate('/employee/dashboard');
-      } else {
-        navigate('/hr/dashboard');
-      }
+      completeLogin(user, token);
     } catch (err) {
       const isNetworkError = !err.response && (err.code === 'ERR_NETWORK' || err.message?.includes('Network Error'));
       const isConnectionRefused = isNetworkError || err.message?.includes('CONNECTION_REFUSED');
@@ -62,10 +72,78 @@ const HRLogin = () => {
     }
   };
 
+  const handleMfaSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const response = await api.post('/auth/mfa/verify-login', { mfaToken, code: mfaCode });
+      const { user, token } = response.data || {};
+      if (!token || !user) {
+        const msg = response.data?.message || 'Invalid verification code.';
+        setError(msg);
+        showError(msg);
+        setLoading(false);
+        return;
+      }
+      completeLogin(user, token);
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Invalid verification code.';
+      setError(msg);
+      showError(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const cancelMfa = () => {
+    setMfaToken('');
+    setMfaCode('');
+    setError('');
+  };
+
   return (
     <Layout title="HR Login" description="Login to HR Management System" icon="🔐">
       <div className="max-w-md mx-auto">
         <div className="card shadow-xl">
+          {mfaToken ? (
+            <form onSubmit={handleMfaSubmit} className="space-y-4">
+              {error && (
+                <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
+                  {error}
+                </div>
+              )}
+              <div>
+                <h3 className="text-lg font-semibold mb-1">Two-factor verification</h3>
+                <p className="text-sm text-gray-600">
+                  Enter the 6-digit code from your authenticator app, or a recovery code.
+                </p>
+              </div>
+              <div>
+                <label className="form-label">Verification code:</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoFocus
+                  className="form-input tracking-widest text-center text-lg"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  placeholder="123456"
+                  required
+                />
+              </div>
+              <button type="submit" className="btn-primary w-full" disabled={loading}>
+                {loading ? 'Verifying...' : 'Verify & Sign In'}
+              </button>
+              <button
+                type="button"
+                onClick={cancelMfa}
+                className="w-full text-sm text-gray-500 hover:text-gray-700"
+              >
+                ← Back to login
+              </button>
+            </form>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             {error && (
               <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
@@ -147,6 +225,7 @@ const HRLogin = () => {
               </p>
             </div>
           </form>
+          )}
         </div>
       </div>
     </Layout>

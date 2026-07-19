@@ -6,6 +6,7 @@ initSentry();
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
 import { PrismaClient } from '@prisma/client';
 
 import { env } from './config/env';
@@ -32,10 +33,13 @@ import templateRoutes from './routes/template.routes';
 import emailTemplateRoutes from './routes/emailTemplate.routes';
 import reportsRoutes from './routes/reports.routes';
 import pushRoutes from './routes/push.routes';
+import gdprRoutes from './routes/gdpr.routes';
 
 // Middleware
 import { apiLimiter } from './middleware/rateLimiter.middleware';
 import { activityLogger } from './middleware/activityLogger.middleware';
+import { csrfProtection } from './middleware/csrf.middleware';
+import { enforceSubscription } from './middleware/subscription.middleware';
 
 const app = express();
 const prisma = new PrismaClient();
@@ -95,6 +99,7 @@ app.use(
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(cookieParser());
 
 app.use(activityLogger);
 
@@ -120,6 +125,15 @@ app.get('/api/health', (_req, res) => {
 // ---- Rate limit the API surface (health endpoints are excluded above).
 app.use('/api/', apiLimiter);
 
+// ---- CSRF protection for cookie-authenticated (web) requests. Bearer/mobile
+// clients are skipped inside the middleware.
+app.use('/api/', csrfProtection);
+
+// ---- Subscription gate: blocks mutating requests for tenants whose plan has
+// lapsed (reads/exports stay open; auth+billing surfaces are exempt so admins
+// can still renew).
+app.use('/api/', enforceSubscription);
+
 app.use('/api/auth', authRoutes);
 app.use('/api/employees', employeeRoutes);
 app.use('/api/leaves', leaveRoutes);
@@ -141,6 +155,7 @@ app.use('/api/templates', templateRoutes);
 app.use('/api/email-templates', emailTemplateRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/push', pushRoutes);
+app.use('/api/gdpr', gdprRoutes);
 
 // 404 for unmatched routes
 app.use((_req, res) => {

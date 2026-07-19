@@ -6,6 +6,7 @@ import {
   deleteNotification,
   clearAllNotifications,
   createNotification,
+  registerPushToken,
 } from '../controllers/notification.controller';
 import { authenticate } from '../middleware/auth.middleware';
 
@@ -13,6 +14,9 @@ const router = Router();
 
 // All routes require authentication
 router.use(authenticate);
+
+// Register/refresh a mobile Expo push token
+router.post('/push-token', registerPushToken);
 
 // Get all notifications for user
 router.get('/', getNotifications);

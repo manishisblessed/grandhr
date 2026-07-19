@@ -3,6 +3,25 @@ import { AuthRequest } from '../middleware/auth.middleware';
 import prisma from '../lib/prisma';
 
 /**
+ * Register / refresh an Expo push token for the current user's device.
+ * Called idempotently by the mobile app on every authenticated launch.
+ */
+export const registerPushToken = async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.userId!;
+    const { token, platform, device } = req.body || {};
+    if (!token || typeof token !== 'string') {
+      return res.status(400).json({ message: 'token is required' });
+    }
+    const { registerDeviceToken } = await import('../services/expoPush.service');
+    await registerDeviceToken(userId, token, platform, device);
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(400).json({ message: error.message || 'Failed to register push token' });
+  }
+};
+
+/**
  * Get all notifications for the current user
  */
 export const getNotifications = async (req: AuthRequest, res: Response) => {
@@ -180,17 +199,24 @@ export const createNotificationHelper = async (
     // Fire-and-forget push. Avoid await so a slow push provider never blocks
     // the in-app notification (which is the source of truth).
     void (async () => {
+      const payload = {
+        title,
+        body: message,
+        url: link,
+        tag: `notif-${notification.id}`,
+        data: { type, notificationId: notification.id },
+      };
       try {
         const { sendPushToUser } = await import('../services/push.service');
-        await sendPushToUser(userId, {
-          title,
-          body: message,
-          url: link,
-          tag: `notif-${notification.id}`,
-          data: { type, notificationId: notification.id },
-        });
+        await sendPushToUser(userId, payload);
       } catch (err) {
-        console.warn('[notification] push dispatch failed:', err);
+        console.warn('[notification] web-push dispatch failed:', err);
+      }
+      try {
+        const { sendExpoPushToUser } = await import('../services/expoPush.service');
+        await sendExpoPushToUser(userId, payload);
+      } catch (err) {
+        console.warn('[notification] expo-push dispatch failed:', err);
       }
     })();
 

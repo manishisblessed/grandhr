@@ -1,4 +1,18 @@
-import rateLimit from 'express-rate-limit';
+import rateLimit, { Options } from 'express-rate-limit';
+import RedisStore from 'rate-limit-redis';
+import { redisClient, isRedisEnabled } from '../lib/redis';
+
+// When Redis is configured, share counters across all instances (PM2 cluster /
+// multiple EC2 nodes). Otherwise express-rate-limit's in-memory store is used,
+// which only protects a single process (env.ts warns about this in prod).
+function makeStore(prefix: string): Options['store'] | undefined {
+  if (!isRedisEnabled || !redisClient) return undefined;
+  return new RedisStore({
+    prefix: `rl:${prefix}:`,
+    // rate-limit-redis v4 sends raw commands via the client's call() method.
+    sendCommand: (...args: string[]) => (redisClient as any).call(...args),
+  });
+}
 
 // General API rate limiter — per IP, fairly generous for normal use.
 export const apiLimiter = rateLimit({
@@ -7,6 +21,7 @@ export const apiLimiter = rateLimit({
   message: 'Too many requests from this IP, please try again later.',
   standardHeaders: true,
   legacyHeaders: false,
+  store: makeStore('api'),
 });
 
 // Strict rate limiter for auth endpoints (login/register/forgot-*)
@@ -18,6 +33,7 @@ export const authLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skipSuccessfulRequests: true,
+  store: makeStore('auth'),
 });
 
 // Sensitive ops that send emails/push or change passwords. Lower than authLimiter
@@ -28,6 +44,7 @@ export const sensitiveLimiter = rateLimit({
   message: 'You\u2019re doing that too often. Please wait a moment and try again.',
   standardHeaders: true,
   legacyHeaders: false,
+  store: makeStore('sensitive'),
 });
 
 // Outbound email/push test limiter — these are valuable to abusers because they
@@ -38,5 +55,6 @@ export const blastLimiter = rateLimit({
   message: 'Too many test sends. Please wait a few minutes.',
   standardHeaders: true,
   legacyHeaders: false,
+  store: makeStore('blast'),
 });
 

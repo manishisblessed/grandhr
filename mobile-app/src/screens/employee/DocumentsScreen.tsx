@@ -6,6 +6,7 @@ import {
   ScrollView,
   RefreshControl,
   TouchableOpacity,
+  ActivityIndicator,
   Alert,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -102,6 +103,7 @@ export default function DocumentsScreen() {
   const [filter, setFilter] = useState<'ALL' | 'LETTER' | 'PAYROLL'>('ALL');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const fetchDocs = useCallback(async () => {
     try {
@@ -127,6 +129,21 @@ export default function DocumentsScreen() {
     if (filter === 'PAYROLL') return PAYROLL_TYPES.includes(d.documentType);
     return !PAYROLL_TYPES.includes(d.documentType);
   });
+
+  const handleDownload = async (doc: GeneratedDocument) => {
+    if (downloadingId) return;
+    setDownloadingId(doc.id);
+    try {
+      const shared = await DocumentService.downloadAndShare(doc.id, doc.title);
+      if (!shared) toast.info('Sharing is not available on this device');
+    } catch (e: any) {
+      toast.error(
+        e?.response?.data?.message || e?.message || 'Could not download document',
+      );
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   const handleDelete = (doc: GeneratedDocument) => {
     Alert.alert(
@@ -245,15 +262,18 @@ export default function DocumentsScreen() {
                   <View style={styles.actions}>
                     <TouchableOpacity
                       style={styles.iconBtn}
-                      onPress={() =>
-                        toast.info('Viewing in-app coming soon — open on web')
-                      }
+                      disabled={downloadingId === d.id}
+                      onPress={() => handleDownload(d)}
                     >
-                      <Ionicons
-                        name="eye-outline"
-                        size={18}
-                        color={Colors.primary}
-                      />
+                      {downloadingId === d.id ? (
+                        <ActivityIndicator size="small" color={Colors.primary} />
+                      ) : (
+                        <Ionicons
+                          name="download-outline"
+                          size={18}
+                          color={Colors.primary}
+                        />
+                      )}
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={styles.iconBtn}

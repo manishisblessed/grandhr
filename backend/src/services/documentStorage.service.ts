@@ -9,6 +9,7 @@ export interface SaveDocumentParams {
   content: string; // HTML or text content
   pdfData?: string; // Base64 encoded PDF or file URL
   metadata?: Record<string, any>; // Document-specific data
+  requiresAck?: boolean; // employee must acknowledge / e-sign
 }
 
 /**
@@ -31,6 +32,7 @@ export class DocumentStorageService {
           content: params.content,
           pdfData: params.pdfData || null,
           metadata: params.metadata || {},
+          requiresAck: params.requiresAck ?? false,
         },
         include: {
           employee: {
@@ -60,6 +62,10 @@ export class DocumentStorageService {
       documentType?: string;
       employeeId?: string;
       companyId?: string;
+      // The caller's own employee id, if they are an employee. Lets a user see
+      // documents HR generated FOR them (employeeId match), not only ones they
+      // authored (userId match).
+      viewerEmployeeId?: string;
       page?: number;
       limit?: number;
     }
@@ -69,7 +75,13 @@ export class DocumentStorageService {
       const limit = options?.limit || 20;
       const skip = (page - 1) * limit;
 
-      const where: any = { userId };
+      // Ownership: documents the user authored OR documents addressed to them.
+      const ownership: any[] = [{ userId }];
+      if (options?.viewerEmployeeId) ownership.push({ employeeId: options.viewerEmployeeId });
+
+      const where: any = { OR: ownership };
+      // Tenant isolation: never surface another company's documents.
+      if (options?.companyId) where.companyId = options.companyId;
       if (options?.documentType) where.documentType = options.documentType;
       if (options?.employeeId) where.employeeId = options.employeeId;
 
@@ -111,12 +123,16 @@ export class DocumentStorageService {
   /**
    * Get a specific document by ID
    */
-  static async getDocument(documentId: string, userId: string) {
+  static async getDocument(documentId: string, userId: string, viewerEmployeeId?: string) {
     try {
+      // Accessible if the caller authored it OR it is addressed to them.
+      const ownership: any[] = [{ userId }];
+      if (viewerEmployeeId) ownership.push({ employeeId: viewerEmployeeId });
+
       const document = await prisma.generatedDocument.findFirst({
         where: {
           id: documentId,
-          userId, // Ensure user can only access their own documents
+          OR: ownership,
         },
         include: {
           employee: {

@@ -553,6 +553,57 @@ export const getAllSubscriptions = async (req: AuthRequest, res: Response) => {
   }
 };
 
+// ── Update a company's subscription status (suspend / reactivate / cancel) ────
+// This is the ops lever behind the subscription gate: setting a subscription to
+// SUSPENDED/CANCELLED/INACTIVE blocks the tenant's mutating requests until it is
+// set back to ACTIVE (or a valid TRIAL).
+const SUBSCRIPTION_STATUSES = ['ACTIVE', 'INACTIVE', 'SUSPENDED', 'CANCELLED', 'TRIAL'] as const;
+
+export const updateSubscriptionStatus = async (req: AuthRequest, res: Response) => {
+  try {
+    const { companyId } = req.params;
+    const { status, endDate, trialEndDate, notes } = req.body || {};
+
+    if (!SUBSCRIPTION_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `status must be one of: ${SUBSCRIPTION_STATUSES.join(', ')}`,
+      });
+    }
+
+    const subscription = await prisma.subscription.findUnique({ where: { companyId } });
+    if (!subscription) {
+      return res.status(404).json({
+        success: false,
+        message: 'No subscription found for this company',
+      });
+    }
+
+    const updated = await prisma.subscription.update({
+      where: { companyId },
+      data: {
+        status,
+        ...(endDate !== undefined ? { endDate: endDate ? new Date(endDate) : null } : {}),
+        ...(trialEndDate !== undefined ? { trialEndDate: trialEndDate ? new Date(trialEndDate) : null } : {}),
+        ...(notes !== undefined ? { notes } : {}),
+      },
+    });
+
+    // Drop the gate's cache so the new status takes effect immediately.
+    try {
+      const { invalidateSubscriptionCache } = await import('../middleware/subscription.middleware');
+      invalidateSubscriptionCache(companyId);
+    } catch {
+      /* cache module optional */
+    }
+
+    res.json({ success: true, data: updated });
+  } catch (error: any) {
+    console.error('updateSubscriptionStatus error:', error);
+    res.status(500).json({ success: false, message: error.message || 'Failed to update subscription status' });
+  }
+};
+
 // ── Activity Logs (paginated, filterable) ─────────────────────
 export const getActivityLogs = async (req: AuthRequest, res: Response) => {
   try {

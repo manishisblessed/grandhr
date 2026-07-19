@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import Layout from './Layout';
+import Turnstile, { captchaEnabled } from './shared/Turnstile';
 
 const Register = () => {
   const [email, setEmail] = useState('');
@@ -12,6 +13,7 @@ const Register = () => {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState('');
   const { signUp } = useAuth();
   const navigate = useNavigate();
 
@@ -33,7 +35,7 @@ const Register = () => {
     setLoading(true);
 
     try {
-      const { error } = await signUp({ email, password, firstName, lastName });
+      const { error } = await signUp({ email, password, firstName, lastName, captchaToken: captchaToken || undefined });
       if (error) {
         setError(error);
       } else {
@@ -129,10 +131,12 @@ const Register = () => {
               />
             </div>
 
+            <Turnstile onToken={setCaptchaToken} className="flex justify-center" />
+
             <button
               type="submit"
               className="btn-primary w-full"
-              disabled={loading}
+              disabled={loading || (captchaEnabled && !captchaToken)}
             >
               {loading ? 'Creating account...' : 'Create Account'}
             </button>

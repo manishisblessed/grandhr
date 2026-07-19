@@ -11,6 +11,7 @@ import {
   updateUserRole,
   getGlobalStats,
   getAllSubscriptions,
+  updateSubscriptionStatus,
   getActivityLogs,
   clearActivityLogs,
   getDocuments,
@@ -34,6 +35,7 @@ router.put('/users/:id/role', updateUserRole);
 router.put('/users/:id/reset-password', adminResetPassword);
 router.get('/stats', getGlobalStats);
 router.get('/subscriptions', getAllSubscriptions);
+router.put('/companies/:companyId/subscription', updateSubscriptionStatus);
 router.get('/activity-logs', getActivityLogs);
 router.delete('/activity-logs', clearActivityLogs);
 router.get('/documents', getDocuments);

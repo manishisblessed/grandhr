@@ -39,17 +39,18 @@ export class PayrollService {
       throw new Error('Employee not found');
     }
 
+    // Prefer a formal salary structure; otherwise synthesize one from the
+    // employee's flat salary so payroll still works before structures are set up.
     const salaryStructure = employee.salaryStructures[0];
-    if (!salaryStructure) {
-      throw new Error('No active salary structure found');
-    }
-
-    const components = salaryStructure.components as any;
+    const components = (salaryStructure?.components as any) || {};
     const earnings = components.earnings || [];
     const deductions = components.deductions || [];
 
     // Calculate base salary
-    const baseSalary = employee.salary || salaryStructure.baseSalary;
+    const baseSalary = employee.salary || salaryStructure?.baseSalary || 0;
+    if (!baseSalary) {
+      throw new Error('No salary configured for employee (set employee.salary or a salary structure)');
+    }
 
     // Calculate total earnings
     const totalEarnings = earnings.reduce(
@@ -70,8 +71,7 @@ export class PayrollService {
     const totalDays = attendanceSummary?.totalDays || 0;
 
     // Calculate pro-rated salary if needed
-    const actualEarnings =
-      totalDays > 0 ? (totalEarnings * workingDays) / totalDays : totalEarnings;
+    const actualEarnings = this.proRate(totalEarnings, workingDays, totalDays);
 
     // Calculate statutory deductions (Indian compliance)
     const pf = this.calculatePF(actualEarnings);
@@ -152,6 +152,17 @@ export class PayrollService {
         });
 
     return payroll;
+  }
+
+  /**
+   * Pro-rate gross earnings by attendance. When totalDays is 0 (no attendance
+   * summary yet) the full amount is returned so payroll never silently zeroes.
+   * Pure function — unit tested.
+   */
+  static proRate(totalEarnings: number, presentDays: number, totalDays: number): number {
+    if (totalDays <= 0) return totalEarnings;
+    const clampedPresent = Math.max(0, Math.min(presentDays, totalDays));
+    return (totalEarnings * clampedPresent) / totalDays;
   }
 
   /**

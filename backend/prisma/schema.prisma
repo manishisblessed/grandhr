@@ -141,6 +141,15 @@ model User {
   password               String
   role                   UserRole                @default(EMPLOYEE)
   refreshToken           String?
+  // Incremented to invalidate all existing access tokens for this user
+  // (logout-all, password change/reset, admin force-logout). Access tokens
+  // embed the value at issue time; the auth middleware rejects stale ones.
+  tokenVersion           Int                     @default(0)
+  // Multi-factor auth (TOTP). Secret is stored base32; recovery codes are
+  // stored as an array of bcrypt/sha256 hashes (never plaintext).
+  mfaEnabled             Boolean                 @default(false)
+  mfaSecret              String?
+  mfaRecoveryCodes       Json?
   isActive               Boolean                 @default(true)
   lastLogin              DateTime?
   invitedBy              String?
@@ -156,6 +165,7 @@ model User {
   activityLogs           ActivityLog[]
   notificationPreference NotificationPreference?
   pushSubscriptions      PushSubscription[]
+  devicePushTokens       DevicePushToken[]
 
   @@index([companyId])
   @@map("users")
@@ -175,6 +185,21 @@ model PushSubscription {
 
   @@index([userId])
   @@map("push_subscriptions")
+}
+
+// Expo push tokens for the native mobile app (distinct from web-push above).
+model DevicePushToken {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token      String   @unique
+  platform   String?
+  device     String?
+  lastUsedAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+  @@map("device_push_tokens")
 }
 
 // Role & Permission Matrix
@@ -584,6 +609,14 @@ model GeneratedDocument {
   pdfData      String?
   metadata     Json?
   companyId    String?
+  // E-signature / acknowledgement. When requiresAck is true the addressed
+  // employee must acknowledge; we capture who, when, a typed signature and the
+  // IP for a lightweight audit trail.
+  requiresAck    Boolean   @default(false)
+  acknowledgedAt DateTime?
+  acknowledgedBy String?
+  signatureName  String?
+  signatureIp    String?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 

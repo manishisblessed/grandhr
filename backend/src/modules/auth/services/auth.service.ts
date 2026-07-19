@@ -1,6 +1,7 @@
 import { PrismaClient, User, UserRole, Permission } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { env } from '../../../config/env';
 
 const prisma = new PrismaClient();
 
@@ -284,7 +285,7 @@ export class AuthService {
    * Generate JWT access token
    */
   static generateToken(payload: TokenPayload): string {
-    const secret = process.env.JWT_SECRET || 'secret';
+    const secret = env.JWT_SECRET;
     const expiresIn = process.env.JWT_EXPIRES_IN || '24h';
 
     return jwt.sign(payload, secret, { expiresIn } as jwt.SignOptions);
@@ -294,7 +295,7 @@ export class AuthService {
    * Generate refresh token
    */
   static generateRefreshToken(userId: string): string {
-    const secret = process.env.JWT_REFRESH_SECRET || 'refresh_secret';
+    const secret = process.env.JWT_REFRESH_SECRET || env.JWT_SECRET;
     const expiresIn = process.env.JWT_REFRESH_EXPIRES_IN || '30d';
 
     return jwt.sign({ userId }, secret, { expiresIn } as jwt.SignOptions);
@@ -304,7 +305,7 @@ export class AuthService {
    * Verify token
    */
   static verifyToken(token: string): TokenPayload {
-    const secret = process.env.JWT_SECRET || 'secret';
+    const secret = env.JWT_SECRET;
     return jwt.verify(token, secret) as TokenPayload;
   }
 

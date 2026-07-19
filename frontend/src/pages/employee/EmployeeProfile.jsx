@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -16,6 +16,7 @@ import {
   Save,
   Sparkles,
   ShieldCheck,
+  Download,
 } from 'lucide-react';
 
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/card';
@@ -28,6 +29,7 @@ import { Badge } from '../../components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
 
 import { authApi } from '../../api/auth';
+import { gdprApi, downloadBlob } from '../../api/gdpr';
 import { useAuth } from '../../contexts/AuthContext';
 import { getInitials, formatDate } from '../../lib/utils';
 
@@ -109,6 +111,20 @@ export default function EmployeeProfile() {
     if (!payload.dateOfBirth) delete payload.dateOfBirth;
     Object.keys(payload).forEach((k) => payload[k] === '' && delete payload[k]);
     updateMut.mutate(payload);
+  };
+
+  const [exporting, setExporting] = useState(false);
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const blob = await gdprApi.exportMyData();
+      downloadBlob(blob, 'my-data-export.json');
+      toast.success('Your data export has been downloaded');
+    } catch (e) {
+      toast.error(e?.response?.data?.message || 'Failed to export your data');
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -240,6 +256,22 @@ export default function EmployeeProfile() {
           </div>
         </form>
       </Tabs>
+
+      {/* Privacy & data (GDPR) */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Privacy & data</CardTitle>
+          <CardDescription>
+            Download a copy of all the personal data we hold about you (profile, attendance, leave, payroll and documents).
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Button type="button" variant="outline" onClick={handleExport} loading={exporting}>
+            <Download className="size-4" />
+            Download my data
+          </Button>
+        </CardContent>
+      </Card>
     </div>
   );
 }

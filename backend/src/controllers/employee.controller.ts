@@ -4,6 +4,34 @@ import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
 import { sendEmployeeWelcomeEmail } from '../utils/email.util';
 import prisma from '../lib/prisma';
+import { encryptJson, decryptJson, maskSensitive } from '../utils/encryption';
+
+const HR_LEVEL_ROLES = ['SUPER_ADMIN', 'COMPANY_ADMIN', 'HR'];
+
+const kycSchema = z
+  .object({
+    panNumber: z.string().trim().max(20).optional(),
+    aadhaarNumber: z.string().trim().max(20).optional(),
+    bankAccountNumber: z.string().trim().max(40).optional(),
+    bankName: z.string().trim().max(100).optional(),
+    ifscCode: z.string().trim().max(20).optional(),
+    uanNumber: z.string().trim().max(30).optional(),
+    pfNumber: z.string().trim().max(30).optional(),
+    esiNumber: z.string().trim().max(30).optional(),
+    passportNumber: z.string().trim().max(30).optional(),
+  })
+  .strict();
+
+// Fields that should be masked when returned to non-privileged viewers.
+const MASKED_KYC_FIELDS = ['panNumber', 'aadhaarNumber', 'bankAccountNumber', 'passportNumber'];
+
+function maskKyc(kyc: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = { ...kyc };
+  for (const f of MASKED_KYC_FIELDS) {
+    if (out[f]) out[f] = maskSensitive(out[f]);
+  }
+  return out;
+}
 
 const createEmployeeSchema = z.object({
   email: z.string().email(),
@@ -401,6 +429,238 @@ export const deleteEmployee = async (req: AuthRequest, res: Response) => {
   }
 };
 
+/**
+ * GET /api/employees/:id/kyc
+ * Returns the employee's KYC details (decrypted). HR-level roles see the full
+ * values; the employee viewing their own record sees masked identifiers.
+ * Anyone else is denied.
+ */
+export const getEmployeeKyc = async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const employee = await prisma.employee.findUnique({
+      where: { id },
+      select: { id: true, companyId: true, userId: true, kycDetails: true },
+    });
+    if (!employee) return res.status(404).json({ message: 'Employee not found' });
+
+    // Tenant scoping.
+    if (req.companyId && employee.companyId && employee.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
+    const isHr = HR_LEVEL_ROLES.includes(req.userRole || '');
+    const isSelf = employee.userId === req.userId;
+    if (!isHr && !isSelf) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
+    const kyc = decryptJson<Record<string, any>>(employee.kycDetails) || {};
+    // The employee viewing their own record only gets masked identifiers.
+    res.json({ kyc: isHr ? kyc : maskKyc(kyc) });
+  } catch (error: any) {
+    res.status(500).json({ message: error.message || 'Failed to fetch KYC details' });
+  }
+};
+
+/**
+ * PUT /api/employees/:id/kyc
+ * Upserts the employee's KYC details, encrypting them at rest.
+ */
+export const updateEmployeeKyc = async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const incoming = kycSchema.parse(req.body);
+
+    const employee = await prisma.employee.findUnique({
+      where: { id },
+      select: { id: true, companyId: true, kycDetails: true },
+    });
+    if (!employee) return res.status(404).json({ message: 'Employee not found' });
+    if (req.companyId && employee.companyId && employee.companyId !== req.companyId) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
+    // Merge with any existing values so partial updates don't wipe other fields.
+    const existing = decryptJson<Record<string, any>>(employee.kycDetails) || {};
+    const merged = { ...existing, ...incoming };
+
+    await prisma.employee.update({
+      where: { id },
+      data: { kycDetails: encryptJson(merged) as any },
+    });
+
+    res.json({ message: 'KYC details updated', kyc: maskKyc(merged) });
+  } catch (error: any) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ message: 'Validation error', errors: error.errors });
+    }
+    res.status(500).json({ message: error.message || 'Failed to update KYC details' });
+  }
+};
+
+/**
+ * Minimal RFC-4180-ish CSV parser: handles quoted fields, escaped quotes ("")
+ * and commas/newlines inside quotes. Returns an array of row objects keyed by
+ * the (lower-cased, trimmed) header row. No external dependency.
+ */
+export function parseCsv(text: string): Record<string, string>[] {
+  const rows: string[][] = [];
+  let field = '';
+  let row: string[] = [];
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; }
+        else inQuotes = false;
+      } else field += ch;
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field); field = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(field); field = '';
+      if (row.some((c) => c.trim() !== '')) rows.push(row);
+      row = [];
+    } else field += ch;
+  }
+  if (field !== '' || row.length) {
+    row.push(field);
+    if (row.some((c) => c.trim() !== '')) rows.push(row);
+  }
+
+  if (rows.length === 0) return [];
+  const headers = rows[0].map((h) => h.trim().toLowerCase());
+  return rows.slice(1).map((r) => {
+    const obj: Record<string, string> = {};
+    headers.forEach((h, idx) => { obj[h] = (r[idx] ?? '').trim(); });
+    return obj;
+  });
+}
+
+const bulkRowSchema = z.object({
+  email: z.string().email(),
+  firstName: z.string().min(1),
+  lastName: z.string().min(1),
+  employeeId: z.string().optional(),
+  phone: z.string().optional(),
+  salary: z.union([z.string(), z.number()]).optional(),
+  role: z.enum(['COMPANY_ADMIN', 'HR', 'MANAGER', 'EMPLOYEE']).optional(),
+  departmentId: z.string().optional(),
+  designationId: z.string().optional(),
+  joiningDate: z.string().optional(),
+});
+
+/**
+ * POST /api/employees/bulk-import
+ * Accepts either { csv: string } or { employees: [...] } and creates employees
+ * row-by-row so one bad row never blocks the rest. Returns a per-row report.
+ */
+export const bulkImportEmployees = async (req: AuthRequest, res: Response) => {
+  try {
+    let rawRows: Record<string, any>[] = [];
+    if (typeof req.body?.csv === 'string') {
+      rawRows = parseCsv(req.body.csv);
+    } else if (Array.isArray(req.body?.employees)) {
+      rawRows = req.body.employees;
+    } else {
+      return res.status(400).json({ message: 'Provide a "csv" string or an "employees" array' });
+    }
+
+    if (rawRows.length === 0) return res.status(400).json({ message: 'No rows to import' });
+    if (rawRows.length > 1000) {
+      return res.status(400).json({ message: 'Import is limited to 1000 rows at a time' });
+    }
+
+    const results: Array<{ row: number; email?: string; status: 'created' | 'skipped' | 'failed'; message?: string }> = [];
+    const seenEmails = new Set<string>();
+    let created = 0;
+
+    for (let i = 0; i < rawRows.length; i++) {
+      const rowNum = i + 2; // +1 for header, +1 for 1-based
+      try {
+        const parsed = bulkRowSchema.parse(rawRows[i]);
+        const email = parsed.email.trim().toLowerCase();
+
+        if (seenEmails.has(email)) {
+          results.push({ row: rowNum, email, status: 'skipped', message: 'Duplicate email within file' });
+          continue;
+        }
+        seenEmails.add(email);
+
+        const existingUser = await prisma.user.findUnique({ where: { email } });
+        if (existingUser) {
+          results.push({ row: rowNum, email, status: 'skipped', message: 'User already exists' });
+          continue;
+        }
+
+        const password = generateTempPassword();
+        const hashedPassword = await bcrypt.hash(password, 12);
+        const empId = parsed.employeeId || `EMP${Date.now()}${i}`;
+        const salary = parsed.salary != null && parsed.salary !== ''
+          ? Number(parsed.salary)
+          : undefined;
+
+        const user = await prisma.user.create({
+          data: {
+            email,
+            password: hashedPassword,
+            role: (parsed.role as any) || 'EMPLOYEE',
+            companyId: req.companyId || undefined,
+            invitedBy: req.userId || undefined,
+            invitedAt: new Date(),
+            invited: true,
+            employee: {
+              create: {
+                employeeId: empId,
+                firstName: parsed.firstName,
+                lastName: parsed.lastName,
+                email,
+                phone: parsed.phone || undefined,
+                salary: Number.isFinite(salary) ? salary : undefined,
+                joiningDate: parsed.joiningDate ? new Date(parsed.joiningDate) : undefined,
+                companyId: req.companyId || undefined,
+                departmentId: parsed.departmentId || undefined,
+                designationId: parsed.designationId || undefined,
+              },
+            },
+          },
+        });
+
+        created++;
+        results.push({ row: rowNum, email, status: 'created' });
+
+        sendEmployeeWelcomeEmail(email, `${parsed.firstName} ${parsed.lastName}`, password, empId).catch(
+          (err) => console.error('[bulk-import] welcome email failed:', err?.message),
+        );
+        void user;
+      } catch (err: any) {
+        const message = err instanceof z.ZodError
+          ? err.errors.map((e) => `${e.path.join('.')}: ${e.message}`).join('; ')
+          : err?.message || 'Failed to create';
+        results.push({ row: rowNum, email: rawRows[i]?.email, status: 'failed', message });
+      }
+    }
+
+    res.json({
+      message: `Imported ${created} of ${rawRows.length} rows`,
+      summary: {
+        total: rawRows.length,
+        created,
+        skipped: results.filter((r) => r.status === 'skipped').length,
+        failed: results.filter((r) => r.status === 'failed').length,
+      },
+      results,
+    });
+  } catch (error: any) {
+    res.status(500).json({ message: error.message || 'Bulk import failed' });
+  }
+};
+
 export const getEmployeesByDepartment = async (req: AuthRequest, res: Response) => {
   try {
     const { department } = req.params;
@@ -409,6 +669,10 @@ export const getEmployeesByDepartment = async (req: AuthRequest, res: Response) 
       where: {
         departmentId: department,
         isActive: true,
+        // Scope to caller's company (unless platform super-admin).
+        ...(req.userRole === 'SUPER_ADMIN' && !req.companyId
+          ? {}
+          : { companyId: req.companyId || '__no_company__' }),
       },
       include: {
         user: {

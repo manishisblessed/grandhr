@@ -30,16 +30,13 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     const init = async () => {
       try {
-        const token = localStorage.getItem(TOKEN_KEY);
         const cached = localStorage.getItem(USER_KEY);
-        if (!token) {
-          setLoading(false);
-          return;
-        }
         if (cached) {
           try { setUser(JSON.parse(cached)); } catch { /* ignore */ }
         }
-        // Revalidate in the background (don't block first paint)
+        // Revalidate against the server. The HttpOnly cookie authenticates the
+        // request even if no Bearer token is in localStorage; the 401
+        // interceptor will attempt a silent refresh before giving up.
         try {
           const profile = await authApi.profile();
           const u = profile?.user ?? profile;
@@ -48,7 +45,7 @@ export const AuthProvider = ({ children }) => {
             localStorage.setItem(USER_KEY, JSON.stringify(u));
           }
         } catch (e) {
-          // 401 handler will clear storage if token is bad
+          // Not authenticated (no valid cookie or token) — stay logged out.
         }
       } finally {
         setLoading(false);
@@ -69,9 +66,14 @@ export const AuthProvider = ({ children }) => {
     setUser(u);
   }, []);
 
-  const signIn = useCallback(async (email, password) => {
+  const signIn = useCallback(async (email, password, captchaToken) => {
     try {
-      const data = await authApi.login({ email, password });
+      const data = await authApi.login({ email, password, captchaToken });
+      // Two-factor challenge: no session yet. The caller collects a code and
+      // calls verifyMfa(mfaToken, code) to finish.
+      if (data?.mfaRequired) {
+        return { data: { mfaRequired: true, mfaToken: data.mfaToken }, error: null };
+      }
       const { user: u, token } = data;
       persist(token, u);
       return { data: { user: u, token }, error: null };
@@ -79,6 +81,20 @@ export const AuthProvider = ({ children }) => {
       return {
         data: null,
         error: err?.response?.data?.message || err.friendlyMessage || 'Login failed',
+      };
+    }
+  }, [persist]);
+
+  const verifyMfa = useCallback(async (mfaToken, code) => {
+    try {
+      const data = await authApi.verifyMfaLogin({ mfaToken, code });
+      const { user: u, token } = data;
+      persist(token, u);
+      return { data: { user: u, token }, error: null };
+    } catch (err) {
+      return {
+        data: null,
+        error: err?.response?.data?.message || err.friendlyMessage || 'Verification failed',
       };
     }
   }, [persist]);
@@ -131,6 +147,7 @@ export const AuthProvider = ({ children }) => {
     setUser,
     loading,
     signIn,
+    verifyMfa,
     signUp,
     signOut,
     refreshProfile,

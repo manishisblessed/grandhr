@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import DOMPurify from 'dompurify';
-import { FileText, Eye, Download, Search } from 'lucide-react';
+import { toast } from 'sonner';
+import { FileText, Eye, Download, Search, PenLine, CheckCircle2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/card';
 import { Input } from '../../components/ui/input';
+import { Label } from '../../components/ui/label';
 import { Button } from '../../components/ui/button';
 import { Badge } from '../../components/ui/badge';
 import { Skeleton } from '../../components/ui/skeleton';
@@ -18,25 +20,50 @@ import { documentsApi } from '../../api/documents';
 import { formatDate } from '../../lib/utils';
 
 export default function EmployeeDocuments() {
+  const qc = useQueryClient();
   const [search, setSearch] = useState('');
   const [active, setActive] = useState(null);
+  const [signature, setSignature] = useState('');
 
   const { data, isLoading } = useQuery({
     queryKey: ['my-documents'],
     queryFn: documentsApi.myDocuments,
   });
+
+  const ackMut = useMutation({
+    mutationFn: ({ id, signatureName }) => documentsApi.acknowledge(id, signatureName),
+    onSuccess: (res) => {
+      toast.success('Document acknowledged');
+      setActive(res?.document || null);
+      setSignature('');
+      qc.invalidateQueries({ queryKey: ['my-documents'] });
+    },
+    onError: (e) => toast.error(e?.response?.data?.message || 'Failed to acknowledge'),
+  });
+
   const docs = data?.documents || [];
   const filtered = docs.filter((d) =>
     !search || (d.title || '').toLowerCase().includes(search.toLowerCase())
   );
 
-  const downloadHtml = (doc) => {
-    const blob = new Blob([wrapHtml(doc.content, doc.title)], { type: 'text/html' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${doc.title}.html`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+  // Prefer the server-generated PDF; fall back to a client-side HTML download
+  // if the PDF endpoint is unavailable.
+  const downloadHtml = async (doc) => {
+    try {
+      const blob = await documentsApi.downloadPdf(doc.id);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${doc.title}.pdf`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch {
+      const blob = new Blob([wrapHtml(doc.content, doc.title)], { type: 'text/html' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${doc.title}.html`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
   };
 
   return (
@@ -92,6 +119,17 @@ export default function EmployeeDocuments() {
                   <Badge variant="secondary" className="absolute top-3 left-3">
                     {d.documentType.replace(/_/g, ' ')}
                   </Badge>
+                  {d.requiresAck && (
+                    d.acknowledgedAt ? (
+                      <Badge variant="success" className="absolute top-3 right-3">
+                        <CheckCircle2 className="size-3" /> Signed
+                      </Badge>
+                    ) : (
+                      <Badge variant="destructive" className="absolute top-3 right-3">
+                        <PenLine className="size-3" /> Sign needed
+                      </Badge>
+                    )
+                  )}
                 </div>
                 <CardContent className="p-4 space-y-3">
                   <div>
@@ -123,6 +161,55 @@ export default function EmployeeDocuments() {
                 <DialogTitle>{active.title}</DialogTitle>
               </DialogHeader>
               <div className="prose prose-sm dark:prose-invert max-w-none mt-4" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(active.content || '') }} />
+
+              {/* E-signature / acknowledgement */}
+              {active.requiresAck && (
+                active.acknowledgedAt ? (
+                  <div className="mt-6 rounded-lg border bg-emerald-500/10 border-emerald-500/30 p-4 text-sm flex items-start gap-3">
+                    <CheckCircle2 className="size-5 text-emerald-500 shrink-0" />
+                    <div>
+                      <p className="font-semibold text-emerald-700 dark:text-emerald-300">
+                        Acknowledged & signed
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Signed by {active.signatureName} on {formatDate(active.acknowledgedAt)}.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-6 rounded-lg border bg-amber-500/10 border-amber-500/30 p-4 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <PenLine className="size-4 text-amber-600" />
+                      <p className="font-semibold text-amber-700 dark:text-amber-300">
+                        Your acknowledgement is required
+                      </p>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Type your full name below to e-sign. This records your name, the date and
+                      your IP address as confirmation.
+                    </p>
+                    <div className="space-y-2">
+                      <Label htmlFor="signature">Full name</Label>
+                      <Input
+                        id="signature"
+                        value={signature}
+                        onChange={(e) => setSignature(e.target.value)}
+                        placeholder="Your full legal name"
+                      />
+                    </div>
+                    <Button
+                      variant="gradient"
+                      disabled={!signature.trim() || ackMut.isPending}
+                      loading={ackMut.isPending}
+                      onClick={() => ackMut.mutate({ id: active.id, signatureName: signature.trim() })}
+                    >
+                      <PenLine className="size-4" />
+                      Acknowledge & sign
+                    </Button>
+                  </div>
+                )
+              )}
+
               <div className="flex justify-end gap-2 pt-4 border-t mt-6">
                 <Button variant="outline" onClick={() => setActive(null)}>Close</Button>
                 <Button variant="gradient" onClick={() => downloadHtml(active)}>

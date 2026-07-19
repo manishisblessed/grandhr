@@ -2,7 +2,19 @@ import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { DocumentStorageService } from '../services/documentStorage.service';
 import { sendDocumentEmail } from '../utils/email.util';
+import { htmlToPdfBuffer } from '../services/pdf.service';
+import prisma from '../lib/prisma';
 import { z } from 'zod';
+
+// Resolve the caller's own employee id (if they are an employee) so they can
+// view documents HR generated for them.
+async function viewerEmployeeId(userId: string): Promise<string | undefined> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { employee: { select: { id: true } } },
+  });
+  return user?.employee?.id;
+}
 
 const saveDocumentSchema = z.object({
   employeeId: z.string().optional(),
@@ -11,6 +23,8 @@ const saveDocumentSchema = z.object({
   content: z.string(),
   pdfData: z.string().optional(),
   metadata: z.record(z.any()).optional(),
+  // When true, the addressed employee must acknowledge/e-sign the document.
+  requiresAck: z.boolean().optional(),
 });
 
 /**
@@ -31,6 +45,7 @@ export const saveDocument = async (req: AuthRequest, res: Response) => {
       content: data.content,
       pdfData: data.pdfData,
       metadata: data.metadata,
+      requiresAck: data.requiresAck,
     });
 
     res.status(201).json({
@@ -62,6 +77,7 @@ export const getMyDocuments = async (req: AuthRequest, res: Response) => {
       documentType: documentType as string,
       employeeId: employeeId as string,
       companyId: req.companyId,
+      viewerEmployeeId: await viewerEmployeeId(userId),
       page: page ? parseInt(page as string) : undefined,
       limit: limit ? parseInt(limit as string) : undefined,
     });
@@ -82,7 +98,11 @@ export const getDocument = async (req: AuthRequest, res: Response) => {
     const userId = req.userId!;
     const { id } = req.params;
 
-    const document = await DocumentStorageService.getDocument(id, userId);
+    const document = await DocumentStorageService.getDocument(
+      id,
+      userId,
+      await viewerEmployeeId(userId),
+    );
 
     res.json({ document });
   } catch (error: any) {
@@ -125,6 +145,88 @@ export const getDocumentStats = async (req: AuthRequest, res: Response) => {
     res.status(500).json({
       message: error.message || 'Failed to fetch document stats',
     });
+  }
+};
+
+/**
+ * GET /generated-documents/:id/pdf
+ * Streams a server-generated PDF of the document. Access is limited to the
+ * author or the addressed employee (same ownership rule as getDocument).
+ */
+export const downloadDocumentPdf = async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.userId!;
+    const { id } = req.params;
+
+    const document = await DocumentStorageService.getDocument(
+      id,
+      userId,
+      await viewerEmployeeId(userId),
+    );
+
+    const pdf = await htmlToPdfBuffer(document.content || '', {
+      title: document.title,
+    });
+
+    const safeName = (document.title || 'document').replace(/[^a-z0-9\-_. ]/gi, '_');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}.pdf"`);
+    res.send(pdf);
+  } catch (error: any) {
+    res.status(404).json({ message: error.message || 'Document not found' });
+  }
+};
+
+const acknowledgeSchema = z.object({
+  signatureName: z.string().min(1, 'Please type your full name to sign.'),
+});
+
+/**
+ * POST /generated-documents/:id/acknowledge
+ * The addressed employee e-signs / acknowledges a document. Only the employee
+ * the document is addressed to may acknowledge, and only once.
+ */
+export const acknowledgeDocument = async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.userId!;
+    const { id } = req.params;
+    const { signatureName } = acknowledgeSchema.parse(req.body);
+
+    const empId = await viewerEmployeeId(userId);
+    if (!empId) {
+      return res.status(403).json({ message: 'Only employees can acknowledge documents.' });
+    }
+
+    const doc = await prisma.generatedDocument.findUnique({ where: { id } });
+    if (!doc) return res.status(404).json({ message: 'Document not found' });
+
+    // Must be addressed to this employee.
+    if (doc.employeeId !== empId) {
+      return res.status(403).json({ message: 'This document is not addressed to you.' });
+    }
+    if (doc.acknowledgedAt) {
+      return res.status(400).json({ message: 'This document has already been acknowledged.' });
+    }
+
+    const ipHeader = (req.headers['x-forwarded-for'] as string) || '';
+    const ip = ipHeader.split(',')[0]?.trim() || req.socket?.remoteAddress || undefined;
+
+    const updated = await prisma.generatedDocument.update({
+      where: { id },
+      data: {
+        acknowledgedAt: new Date(),
+        acknowledgedBy: userId,
+        signatureName,
+        signatureIp: ip,
+      },
+    });
+
+    res.json({ message: 'Document acknowledged', document: updated });
+  } catch (error: any) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ message: 'Validation error', errors: error.errors });
+    }
+    res.status(500).json({ message: error.message || 'Failed to acknowledge document' });
   }
 };
 

@@ -133,6 +133,13 @@ export const getTemplate = async (req: AuthRequest, res: Response) => {
   try {
     const t = await prisma.documentTemplate.findUnique({ where: { id: req.params.id } });
     if (!t) return res.status(404).json({ message: 'Template not found' });
+    // A template is readable only if it is global (companyId null) or belongs to
+    // the caller's company. Prevents reading another tenant's custom templates.
+    const companyId = await getCompanyIdForUser(req.userId);
+    const isSuperAdmin = req.userRole === 'SUPER_ADMIN' && !companyId;
+    if (!isSuperAdmin && t.companyId && t.companyId !== companyId) {
+      return res.status(404).json({ message: 'Template not found' });
+    }
     res.json({ template: t });
   } catch (error: any) {
     res.status(500).json({ message: error.message || 'Failed to fetch template' });

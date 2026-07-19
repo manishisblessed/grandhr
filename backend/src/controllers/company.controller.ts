@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import { generateToken } from '../utils/jwt.util';
+import { issueTokensForLogin } from '../services/token.service';
+import { setAuthCookies } from '../utils/cookies';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
 
@@ -144,7 +145,13 @@ export const registerCompany = async (req: Request, res: Response) => {
       return { company, user };
     });
 
-    const token = generateToken(result.user.id, result.user.role, result.company.id);
+    const { accessToken, refreshToken } = await issueTokensForLogin({
+      id: result.user.id,
+      role: result.user.role,
+      tokenVersion: (result.user as any).tokenVersion ?? 0,
+      companyId: result.company.id,
+    });
+    setAuthCookies(res, accessToken, refreshToken);
 
     res.status(201).json({
       message: 'Company registered successfully',
@@ -161,7 +168,9 @@ export const registerCompany = async (req: Request, res: Response) => {
         companyId: result.user.companyId,
         employee: result.user.employee,
       },
-      token,
+      token: accessToken,
+      accessToken,
+      refreshToken,
     });
   } catch (error: any) {
     if (error instanceof z.ZodError) {

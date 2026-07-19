@@ -11,6 +11,7 @@ import { AuthShell } from '../../components/shared/AuthShell';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
+import Turnstile, { captchaEnabled } from '../../components/shared/Turnstile';
 import { useAuth, getHomePathForRole } from '../../contexts/AuthContext';
 
 const schema = z.object({
@@ -19,10 +20,14 @@ const schema = z.object({
 });
 
 export default function HRLoginNew() {
-  const { signIn } = useAuth();
+  const { signIn, verifyMfa } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [showPassword, setShowPassword] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState('');
+  const [mfaToken, setMfaToken] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaSubmitting, setMfaSubmitting] = useState(false);
   const from = location.state?.from?.pathname;
 
   const {
@@ -34,15 +39,38 @@ export default function HRLoginNew() {
     defaultValues: { email: '', password: '' },
   });
 
+  const finish = (u) => {
+    toast.success(`Welcome back, ${u?.employee?.firstName || u?.email || 'there'}!`);
+    navigate(from || getHomePathForRole(u?.role), { replace: true });
+  };
+
   const onSubmit = async ({ email, password }) => {
-    const { data, error } = await signIn(email.trim().toLowerCase(), password);
+    if (captchaEnabled && !captchaToken) {
+      toast.error('Please complete the verification challenge.');
+      return;
+    }
+    const { data, error } = await signIn(email.trim().toLowerCase(), password, captchaToken);
     if (error) {
       toast.error(error);
       return;
     }
-    const u = data?.user;
-    toast.success(`Welcome back, ${u?.employee?.firstName || u?.email || 'there'}!`);
-    navigate(from || getHomePathForRole(u?.role), { replace: true });
+    if (data?.mfaRequired) {
+      setMfaToken(data.mfaToken);
+      return;
+    }
+    finish(data?.user);
+  };
+
+  const onVerifyMfa = async (e) => {
+    e.preventDefault();
+    setMfaSubmitting(true);
+    const { data, error } = await verifyMfa(mfaToken, mfaCode.trim());
+    setMfaSubmitting(false);
+    if (error) {
+      toast.error(error);
+      return;
+    }
+    finish(data?.user);
   };
 
   return (
@@ -55,6 +83,42 @@ export default function HRLoginNew() {
       }
       subtitle="Sign in to manage your workforce, send documents, and run payroll — all in one place."
     >
+      {mfaToken ? (
+        <div className="space-y-8">
+          <div className="space-y-2">
+            <h2 className="font-display text-3xl font-bold">Two-factor verification</h2>
+            <p className="text-sm text-muted-foreground">
+              Enter the 6-digit code from your authenticator app, or use a recovery code.
+            </p>
+          </div>
+          <form onSubmit={onVerifyMfa} className="space-y-5">
+            <div className="space-y-2">
+              <Label htmlFor="mfaCode">Verification code</Label>
+              <Input
+                id="mfaCode"
+                type="text"
+                inputMode="numeric"
+                autoFocus
+                placeholder="123456"
+                className="h-12 text-center text-lg tracking-[0.3em]"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+              />
+            </div>
+            <Button type="submit" variant="gradient" size="lg" loading={mfaSubmitting} className="w-full h-12">
+              Verify & sign in
+              <ArrowRight className="size-4" />
+            </Button>
+            <button
+              type="button"
+              onClick={() => { setMfaToken(''); setMfaCode(''); }}
+              className="w-full text-sm text-muted-foreground hover:text-foreground"
+            >
+              ← Back to login
+            </button>
+          </form>
+        </div>
+      ) : (
       <div className="space-y-8">
         <div className="space-y-2">
           <h2 className="font-display text-3xl font-bold">Sign in</h2>
@@ -118,12 +182,17 @@ export default function HRLoginNew() {
             )}
           </div>
 
+          {captchaEnabled && (
+            <Turnstile onToken={setCaptchaToken} className="flex justify-center" />
+          )}
+
           <motion.div whileTap={{ scale: 0.98 }} className="relative">
             <Button
               type="submit"
               variant="gradient"
               size="lg"
               loading={isSubmitting}
+              disabled={captchaEnabled && !captchaToken}
               className="w-full h-12 group"
             >
               Sign in
@@ -156,6 +225,7 @@ export default function HRLoginNew() {
           <Link to="/privacy-policy" className="underline hover:text-foreground">Privacy Policy</Link>.
         </p>
       </div>
+      )}
     </AuthShell>
   );
 }

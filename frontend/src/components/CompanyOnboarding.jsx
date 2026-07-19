@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import api from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
 import Layout from './Layout';
+import Turnstile, { captchaEnabled } from './shared/Turnstile';
 import { COUNTRIES, STATES_BY_COUNTRY } from '../data/countriesAndStates';
 
 const CompanyOnboarding = () => {
@@ -10,6 +11,7 @@ const CompanyOnboarding = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [captchaToken, setCaptchaToken] = useState('');
   const navigate = useNavigate();
   const { setUser } = useAuth();
 
@@ -158,6 +160,7 @@ const CompanyOnboarding = () => {
       const response = await api.post('/company/register', {
         company: companyPayload,
         admin: adminPayload,
+        captchaToken: captchaToken || undefined,
       });
 
       const { company, user, token } = response.data;
@@ -536,6 +539,8 @@ const CompanyOnboarding = () => {
                 <strong>Note:</strong> You will be set up as the Company Administrator with full access to manage employees, payroll, leaves, and all HR functions.
               </div>
 
+              <Turnstile onToken={setCaptchaToken} className="flex justify-center" />
+
               <div className="flex justify-between gap-4 pt-4">
                 <button
                   type="button"
@@ -546,7 +551,7 @@ const CompanyOnboarding = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={loading}
+                  disabled={loading || (captchaEnabled && !captchaToken)}
                   className="px-6 py-3 bg-accent-600 text-white rounded-lg hover:bg-accent-700 transition-colors font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {loading ? 'Creating Account...' : 'Complete Registration'}

@@ -86,6 +86,8 @@ export default function HRTeam() {
   const [page, setPage] = useState(1);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [viewing, setViewing] = useState(null);
+  const [assigning, setAssigning] = useState(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
 
   const { data, isLoading, isFetching } = useQuery({
     queryKey: ['hr-employees', { search, page }],
@@ -130,6 +132,26 @@ export default function HRTeam() {
     onError: (e) => toast.error(e?.response?.data?.message || 'Failed to deactivate'),
   });
 
+  const assignMut = useMutation({
+    mutationFn: ({ id, managerId }) => employeesApi.update(id, { managerId: managerId || null }),
+    onSuccess: () => {
+      toast.success('Manager updated');
+      qc.invalidateQueries({ queryKey: ['hr-employees'] });
+      setAssigning(null);
+    },
+    onError: (e) => toast.error(e?.response?.data?.message || 'Failed to update manager'),
+  });
+
+  const bulkMut = useMutation({
+    mutationFn: (csv) => employeesApi.bulkImport({ csv }),
+    onSuccess: (res) => {
+      const s = res?.summary || {};
+      toast.success(`Imported ${s.created ?? 0} employee(s)` + (s.skipped ? `, skipped ${s.skipped}` : '') + (s.failed ? `, ${s.failed} failed` : ''));
+      qc.invalidateQueries({ queryKey: ['hr-employees'] });
+    },
+    onError: (e) => toast.error(e?.response?.data?.message || 'Bulk import failed'),
+  });
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -147,10 +169,16 @@ export default function HRTeam() {
             Onboard new teammates, manage roles, and re-send credentials in one place.
           </p>
         </div>
-        <Button variant="gradient" size="lg" onClick={() => setWizardOpen(true)}>
-          <UserPlus className="size-4" />
-          Add employee
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" size="lg" onClick={() => setBulkOpen(true)}>
+            <Users className="size-4" />
+            Bulk import
+          </Button>
+          <Button variant="gradient" size="lg" onClick={() => setWizardOpen(true)}>
+            <UserPlus className="size-4" />
+            Add employee
+          </Button>
+        </div>
       </motion.div>
 
       {/* Stats */}
@@ -235,6 +263,7 @@ export default function HRTeam() {
                           key={emp.id}
                           employee={emp}
                           onView={() => setViewing(emp)}
+                          onAssign={() => setAssigning(emp)}
                           onResend={() => resendMut.mutate(emp.id)}
                           onDeactivate={() => {
                             if (window.confirm(`Deactivate ${emp.firstName}? They won't be able to log in.`)) {
@@ -257,6 +286,7 @@ export default function HRTeam() {
                       key={emp.id}
                       employee={emp}
                       onView={() => setViewing(emp)}
+                      onAssign={() => setAssigning(emp)}
                       onResend={() => resendMut.mutate(emp.id)}
                       onDeactivate={() => {
                         if (window.confirm(`Deactivate ${emp.firstName}?`)) removeMut.mutate(emp.id);
@@ -311,6 +341,20 @@ export default function HRTeam() {
         </DialogContent>
       </Dialog>
 
+      {/* Assign manager dialog */}
+      <Dialog open={!!assigning} onOpenChange={(o) => !o && setAssigning(null)}>
+        <DialogContent className="max-w-md">
+          {assigning && (
+            <AssignManagerDialog
+              employee={assigning}
+              onCancel={() => setAssigning(null)}
+              onSave={(managerId) => assignMut.mutate({ id: assigning.id, managerId })}
+              isSaving={assignMut.isPending}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
       {/* View / quick-detail dialog */}
       <Dialog open={!!viewing} onOpenChange={(o) => !o && setViewing(null)}>
         <DialogContent className="max-w-lg">
@@ -324,7 +368,93 @@ export default function HRTeam() {
           )}
         </DialogContent>
       </Dialog>
+
+      {/* Bulk import dialog */}
+      <Dialog open={bulkOpen} onOpenChange={(o) => { setBulkOpen(o); if (!o) bulkMut.reset(); }}>
+        <DialogContent className="max-w-2xl">
+          <BulkImportDialog
+            onImport={(csv) => bulkMut.mutate(csv)}
+            isImporting={bulkMut.isPending}
+            result={bulkMut.data}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
+  );
+}
+
+const CSV_TEMPLATE = 'email,firstName,lastName,phone,role,salary\njane@acme.com,Jane,Doe,+15551234567,EMPLOYEE,50000\njohn@acme.com,John,Roe,,MANAGER,75000';
+
+function BulkImportDialog({ onImport, isImporting, result }) {
+  const [csv, setCsv] = useState('');
+
+  const onFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setCsv(String(reader.result || ''));
+    reader.readAsText(file);
+  };
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Bulk import employees</DialogTitle>
+        <DialogDescription>
+          Paste CSV or upload a .csv file. Required columns: <code>email, firstName, lastName</code>.
+          Optional: <code>phone, role, salary, employeeId, departmentId, designationId, joiningDate</code>.
+        </DialogDescription>
+      </DialogHeader>
+
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            onChange={onFile}
+            className="text-sm file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-sm"
+          />
+          <Button type="button" variant="ghost" size="sm" onClick={() => setCsv(CSV_TEMPLATE)}>
+            Use sample
+          </Button>
+        </div>
+        <Textarea
+          value={csv}
+          onChange={(e) => setCsv(e.target.value)}
+          placeholder={CSV_TEMPLATE}
+          className="min-h-[160px] font-mono text-xs"
+        />
+
+        {result?.results?.length > 0 && (
+          <div className="max-h-48 overflow-auto rounded-md border text-xs">
+            <div className="sticky top-0 bg-muted px-3 py-1.5 font-medium">
+              {result.summary?.created ?? 0} created · {result.summary?.skipped ?? 0} skipped · {result.summary?.failed ?? 0} failed
+            </div>
+            <div className="divide-y">
+              {result.results.map((r, i) => (
+                <div key={i} className="flex items-center justify-between px-3 py-1.5">
+                  <span className="truncate">Row {r.row}: {r.email || '—'}</span>
+                  <Badge variant={r.status === 'created' ? 'success' : r.status === 'skipped' ? 'secondary' : 'destructive'}>
+                    {r.status}{r.message ? ` · ${r.message}` : ''}
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <DialogFooter>
+        <Button
+          variant="gradient"
+          disabled={isImporting || csv.trim().length === 0}
+          onClick={() => onImport(csv)}
+        >
+          {isImporting ? <Loader2 className="size-4 animate-spin" /> : <Users className="size-4" />}
+          {isImporting ? 'Importing…' : 'Import employees'}
+        </Button>
+      </DialogFooter>
+    </>
   );
 }
 
@@ -355,7 +485,7 @@ function StatCard({ label, value, icon: Icon, accent }) {
   );
 }
 
-function EmployeeRow({ employee, onView, onResend, onDeactivate, isResending }) {
+function EmployeeRow({ employee, onView, onAssign, onResend, onDeactivate, isResending }) {
   const role = employee.user?.role || 'EMPLOYEE';
   return (
     <motion.tr
@@ -402,6 +532,9 @@ function EmployeeRow({ employee, onView, onResend, onDeactivate, isResending }) 
             <DropdownMenuItem onSelect={onView}>
               <Eye className="size-4" /> View profile
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onAssign}>
+              <Users className="size-4" /> Assign manager
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={onResend} disabled={isResending}>
               {isResending ? <Loader2 className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
               Re-send credentials
@@ -420,7 +553,7 @@ function EmployeeRow({ employee, onView, onResend, onDeactivate, isResending }) 
   );
 }
 
-function EmployeeMobileRow({ employee, onView, onResend, onDeactivate }) {
+function EmployeeMobileRow({ employee, onView, onAssign, onResend, onDeactivate }) {
   const role = employee.user?.role || 'EMPLOYEE';
   return (
     <motion.div
@@ -449,6 +582,7 @@ function EmployeeMobileRow({ employee, onView, onResend, onDeactivate }) {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
           <DropdownMenuItem onSelect={onView}><Eye className="size-4" /> View</DropdownMenuItem>
+          <DropdownMenuItem onSelect={onAssign}><Users className="size-4" /> Assign manager</DropdownMenuItem>
           <DropdownMenuItem onSelect={onResend}><KeyRound className="size-4" /> Re-send credentials</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={onDeactivate} className="text-destructive focus:text-destructive">
@@ -524,6 +658,64 @@ function EmployeeDetailView({ employee, onResend, isResending, onClose }) {
         >
           <KeyRound className="size-4" />
           Re-send credentials
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+function AssignManagerDialog({ employee, onCancel, onSave, isSaving }) {
+  const [managerId, setManagerId] = useState(employee.managerId || '');
+
+  // Pull a broad list of potential managers (managers/admins first, but any
+  // employee can be a reporting manager). Excludes the employee themselves.
+  const { data, isLoading } = useQuery({
+    queryKey: ['manager-candidates'],
+    queryFn: () => employeesApi.list({ limit: 200 }),
+  });
+
+  const candidates = (data?.employees || []).filter((e) => e.id !== employee.id);
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle className="flex items-center gap-2">
+          <Users className="size-4 text-primary" />
+          Assign reporting manager
+        </DialogTitle>
+        <DialogDescription>
+          Choose who {employee.firstName} {employee.lastName} reports to. The manager
+          will receive and can approve their leave requests.
+        </DialogDescription>
+      </DialogHeader>
+
+      <div className="space-y-3 py-2">
+        <Label>Reporting manager</Label>
+        {isLoading ? (
+          <Skeleton className="h-10 rounded-md" />
+        ) : (
+          <Select value={managerId || 'none'} onValueChange={(v) => setManagerId(v === 'none' ? '' : v)}>
+            <SelectTrigger>
+              <SelectValue placeholder="Select a manager" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">No manager (unassigned)</SelectItem>
+              {candidates.map((c) => (
+                <SelectItem key={c.id} value={c.id}>
+                  {c.firstName} {c.lastName}
+                  {c.user?.role ? ` · ${c.user.role.replace('_', ' ')}` : ''}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </div>
+
+      <DialogFooter>
+        <Button variant="outline" onClick={onCancel} disabled={isSaving}>Cancel</Button>
+        <Button variant="gradient" onClick={() => onSave(managerId)} loading={isSaving}>
+          <CheckCircle2 className="size-4" />
+          Save
         </Button>
       </DialogFooter>
     </>

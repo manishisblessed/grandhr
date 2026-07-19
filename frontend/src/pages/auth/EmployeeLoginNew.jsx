@@ -11,6 +11,7 @@ import { AuthShell } from '../../components/shared/AuthShell';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
+import Turnstile, { captchaEnabled } from '../../components/shared/Turnstile';
 import { useAuth, getHomePathForRole } from '../../contexts/AuthContext';
 
 const schema = z.object({
@@ -23,6 +24,7 @@ export default function EmployeeLoginNew() {
   const navigate = useNavigate();
   const location = useLocation();
   const [showPassword, setShowPassword] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState('');
   const from = location.state?.from?.pathname;
 
   const {
@@ -32,7 +34,11 @@ export default function EmployeeLoginNew() {
   } = useForm({ resolver: zodResolver(schema), defaultValues: { email: '', password: '' } });
 
   const onSubmit = async ({ email, password }) => {
-    const { data, error } = await signIn(email.trim().toLowerCase(), password);
+    if (captchaEnabled && !captchaToken) {
+      toast.error('Please complete the verification challenge.');
+      return;
+    }
+    const { data, error } = await signIn(email.trim().toLowerCase(), password, captchaToken);
     if (error) { toast.error(error); return; }
     const u = data?.user;
     toast.success(`Welcome, ${u?.employee?.firstName || 'there'}!`);
@@ -85,8 +91,12 @@ export default function EmployeeLoginNew() {
             {errors.password && <p className="text-xs text-destructive">{errors.password.message}</p>}
           </div>
 
+          {captchaEnabled && (
+            <Turnstile onToken={setCaptchaToken} className="flex justify-center" />
+          )}
+
           <motion.div whileTap={{ scale: 0.98 }} className="relative">
-            <Button type="submit" variant="gradient" size="lg" loading={isSubmitting} className="w-full h-12 group">
+            <Button type="submit" variant="gradient" size="lg" loading={isSubmitting} disabled={captchaEnabled && !captchaToken} className="w-full h-12 group">
               Sign in
               <ArrowRight className="size-4 group-hover:translate-x-0.5 transition-transform" />
             </Button>

@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
+import { employeeCompanyWhere } from '../utils/scope';
 
 const uploadDocumentSchema = z.object({
   name: z.string().min(1),
@@ -84,7 +85,8 @@ export const getDocuments = async (req: AuthRequest, res: Response) => {
     const limitNum = parseInt(limit as string);
     const skip = (pageNum - 1) * limitNum;
 
-    const where: any = {};
+    // Scope to the caller's company so HR can't read another tenant's documents.
+    const where: any = { ...employeeCompanyWhere(req) };
     if (employeeId) where.employeeId = employeeId;
     if (type) where.type = type;
 

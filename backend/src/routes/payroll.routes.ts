@@ -7,16 +7,16 @@ import {
   updatePayroll,
   generatePayroll,
 } from '../controllers/payroll.controller';
-import { authenticate, authorize } from '../middleware/auth.middleware';
+import { authenticate, requirePermission } from '../middleware/auth.middleware';
 
 const router = express.Router();
 
-router.post('/', authenticate, authorize('SUPER_ADMIN', 'COMPANY_ADMIN', 'HR'), createPayroll);
-router.post('/generate', authenticate, authorize('SUPER_ADMIN', 'COMPANY_ADMIN', 'HR'), generatePayroll);
-router.get('/', authenticate, authorize('SUPER_ADMIN', 'COMPANY_ADMIN', 'HR'), getPayrolls);
+router.post('/', authenticate, requirePermission('PAYROLL_CREATE'), createPayroll);
+router.post('/generate', authenticate, requirePermission('PAYROLL_CREATE'), generatePayroll);
+router.get('/', authenticate, requirePermission('PAYROLL_VIEW'), getPayrolls);
 router.get('/my-payrolls', authenticate, getMyPayrolls);
 router.get('/:id', authenticate, getPayrollById);
-router.put('/:id', authenticate, authorize('SUPER_ADMIN', 'COMPANY_ADMIN', 'HR'), updatePayroll);
+router.put('/:id', authenticate, requirePermission('PAYROLL_UPDATE'), updatePayroll);
 
 export default router;
 

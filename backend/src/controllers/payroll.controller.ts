@@ -5,6 +5,8 @@ import { sendRenderedEmail } from '../utils/email.util';
 import { renderPayslipReadyEmail } from '../utils/email-templates';
 import { createNotificationHelper } from './notification.controller';
 import prisma from '../lib/prisma';
+import { PayrollService } from '../modules/payroll/services/payroll.service';
+import { AttendanceService } from '../modules/attendance/services/attendance.service';
 
 const MONTH_LABELS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -145,51 +147,37 @@ export const generatePayroll = async (req: AuthRequest, res: Response) => {
         isActive: true,
         ...(req.companyId ? { companyId: req.companyId } : {}),
       },
+      select: { id: true },
     });
 
-    const payrolls = [];
+    const payrolls: any[] = [];
+    const skipped: { employeeId: string; reason: string }[] = [];
 
     for (const employee of employees) {
-      // Check if payroll already exists
-      const existing = await prisma.payroll.findUnique({
-        where: {
-          employeeId_month_year: {
-            employeeId: employee.id,
-            month,
-            year,
-          },
-        },
-      });
+      try {
+        // 1) Refresh this employee's monthly attendance summary so payroll
+        //    pro-rating reflects real present/absent/leave days.
+        await AttendanceService.getMonthlySummary(employee.id, Number(month), Number(year));
 
-      if (existing) {
-        continue;
+        // 2) Run the real engine: salary structure (or flat salary) + attendance
+        //    pro-rating + statutory PF/ESI/PT/TDS. Skips locked payrolls.
+        const payroll = await PayrollService.calculatePayroll(
+          employee.id,
+          Number(month),
+          Number(year),
+        );
+        payrolls.push(payroll);
+      } catch (error: any) {
+        skipped.push({ employeeId: employee.id, reason: error?.message || 'error' });
       }
-
-      const baseSalary = employee.salary || 0;
-      const allowances = 0; // Can be calculated based on employee data
-      const deductions = 0; // Can be calculated based on attendance, leaves, etc.
-      const tax = baseSalary * 0.1; // Simple 10% tax calculation
-      const netSalary = baseSalary + allowances - deductions - tax;
-
-      const payroll = await prisma.payroll.create({
-        data: {
-          employeeId: employee.id,
-          month,
-          year,
-          baseSalary,
-          allowances,
-          deductions,
-          tax,
-          netSalary,
-        },
-      });
-
-      payrolls.push(payroll);
     }
 
     res.json({
-      message: `Generated ${payrolls.length} payroll records`,
+      message: `Generated ${payrolls.length} payroll records${
+        skipped.length ? `, skipped ${skipped.length}` : ''
+      }`,
       payrolls,
+      skipped,
     });
   } catch (error: any) {
     res.status(500).json({ message: error.message || 'Failed to generate payroll' });

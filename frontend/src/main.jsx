@@ -37,6 +37,7 @@ const HRLeavesQueue = lazy(() => import('./pages/admin/HRLeavesQueue'));
 const HRAttendance = lazy(() => import('./pages/admin/HRAttendance'));
 const HRPayroll = lazy(() => import('./pages/admin/HRPayroll'));
 const HRReports = lazy(() => import('./pages/admin/HRReports'));
+const SecuritySettings = lazy(() => import('./pages/admin/SecuritySettings'));
 const MobileAppPage = lazy(() => import('./pages/shared/MobileAppPage'));
 
 const EmployeeDashboardNew = lazy(() => import('./pages/employee/EmployeeDashboardNew'));
@@ -130,6 +131,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
                         <Route path="/hr/payroll" element={<HRPayroll />} />
                         <Route path="/hr/payroll/legacy" element={<Payroll />} />
                         <Route path="/hr/reports" element={<HRReports />} />
+                        <Route path="/hr/security" element={<SecuritySettings />} />
                         <Route path="/hr/mobile-app" element={<MobileAppPage />} />
                         <Route path="/hr/automation" element={<Automation />} />
                         <Route path="/hr/support" element={<Support />} />
@@ -146,10 +148,12 @@ ReactDOM.createRoot(document.getElementById('root')).render(
                         <Route path="/hr/experience-letter" element={<ExperienceLetter />} />
                       </Route>
 
-                      {/* Employee shell */}
+                      {/* Employee shell — self-service for staff roles. Backend
+                          additionally scopes every response to the caller's own
+                          record. SUPER_ADMIN has no employee profile so is excluded. */}
                       <Route
                         element={
-                          <RoleRoute>
+                          <RoleRoute roles={['EMPLOYEE', 'MANAGER', 'HR', 'COMPANY_ADMIN']}>
                             <EmployeeShell />
                           </RoleRoute>
                         }

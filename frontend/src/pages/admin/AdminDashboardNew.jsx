@@ -40,21 +40,9 @@ import { employeesApi } from '../../api/employees';
 import { useAuth } from '../../contexts/AuthContext';
 import { getInitials, formatDate } from '../../lib/utils';
 
-const attendanceTrend = [
-  { day: 'Mon', present: 92 },
-  { day: 'Tue', present: 95 },
-  { day: 'Wed', present: 88 },
-  { day: 'Thu', present: 93 },
-  { day: 'Fri', present: 90 },
-  { day: 'Sat', present: 70 },
-  { day: 'Sun', present: 12 },
-];
-
-const departmentSplit = [
-  { name: 'Engineering', value: 42, color: '#8b5cf6' },
-  { name: 'Sales', value: 26, color: '#6366f1' },
-  { name: 'Operations', value: 18, color: '#06b6d4' },
-  { name: 'HR & Admin', value: 14, color: '#f59e0b' },
+const CHART_COLORS = [
+  '#8b5cf6', '#6366f1', '#06b6d4', '#f59e0b',
+  '#10b981', '#ef4444', '#ec4899', '#84cc16',
 ];
 
 const quickActions = [
@@ -80,6 +68,20 @@ export default function AdminDashboardNew() {
 
   const employees = employeesData?.employees || [];
   const totalEmployees = employeesData?.pagination?.total ?? stats?.totalEmployees ?? employees.length ?? 0;
+
+  // Real chart data from the dashboard endpoint (falls back to empty states).
+  const attendanceTrend = dashResponse?.attendanceTrend || [];
+  const hasTrend = attendanceTrend.some((d) => (d.present ?? 0) > 0);
+  const deptStats = dashResponse?.departmentStats || [];
+  const deptTotal = deptStats.reduce((sum, d) => sum + (d.count || 0), 0);
+  const departmentSplit = deptStats
+    .filter((d) => (d.count || 0) > 0)
+    .map((d, i) => ({
+      name: d.name || 'Unassigned',
+      value: d.count || 0,
+      pct: deptTotal ? Math.round(((d.count || 0) / deptTotal) * 100) : 0,
+      color: CHART_COLORS[i % CHART_COLORS.length],
+    }));
 
   return (
     <div className="space-y-8">
@@ -161,43 +163,53 @@ export default function AdminDashboardNew() {
           <CardHeader className="flex flex-row items-start justify-between gap-3">
             <div>
               <CardTitle>Attendance this week</CardTitle>
-              <CardDescription>Daily present % across the company</CardDescription>
+              <CardDescription>Employees present per day (last 7 days)</CardDescription>
             </div>
-            <Badge variant="success">
+            <Badge variant="outline">
               <TrendingUp className="size-3" />
-              +4.2% vs last week
+              Last 7 days
             </Badge>
           </CardHeader>
           <CardContent className="h-[280px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={attendanceTrend} margin={{ left: -10, right: 10, top: 6, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="attGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="hsl(var(--primary))" stopOpacity={0.5} />
-                    <stop offset="100%" stopColor="hsl(var(--primary))" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
-                <XAxis dataKey="day" stroke="hsl(var(--muted-foreground))" fontSize={12} tickLine={false} axisLine={false} />
-                <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} tickLine={false} axisLine={false} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'hsl(var(--popover))',
-                    border: '1px solid hsl(var(--border))',
-                    borderRadius: 8,
-                    fontSize: 12,
-                  }}
-                  labelStyle={{ color: 'hsl(var(--foreground))' }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="present"
-                  stroke="hsl(var(--primary))"
-                  strokeWidth={2.5}
-                  fill="url(#attGrad)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+            {hasTrend ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={attendanceTrend} margin={{ left: -10, right: 10, top: 6, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="attGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="hsl(var(--primary))" stopOpacity={0.5} />
+                      <stop offset="100%" stopColor="hsl(var(--primary))" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+                  <XAxis dataKey="day" stroke="hsl(var(--muted-foreground))" fontSize={12} tickLine={false} axisLine={false} />
+                  <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} tickLine={false} axisLine={false} allowDecimals={false} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: 'hsl(var(--popover))',
+                      border: '1px solid hsl(var(--border))',
+                      borderRadius: 8,
+                      fontSize: 12,
+                    }}
+                    labelStyle={{ color: 'hsl(var(--foreground))' }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="present"
+                    name="Present"
+                    stroke="hsl(var(--primary))"
+                    strokeWidth={2.5}
+                    fill="url(#attGrad)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="h-full grid place-items-center text-center">
+                <div>
+                  <CalendarCheck2 className="size-8 mx-auto text-muted-foreground/50 mb-2" />
+                  <p className="text-sm text-muted-foreground">No attendance recorded yet this week.</p>
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -207,38 +219,51 @@ export default function AdminDashboardNew() {
             <CardDescription>By department</CardDescription>
           </CardHeader>
           <CardContent className="h-[280px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={departmentSplit}
-                  innerRadius={50}
-                  outerRadius={80}
-                  paddingAngle={4}
-                  dataKey="value"
-                >
+            {departmentSplit.length > 0 ? (
+              <>
+                <ResponsiveContainer width="100%" height="65%">
+                  <PieChart>
+                    <Pie
+                      data={departmentSplit}
+                      innerRadius={50}
+                      outerRadius={80}
+                      paddingAngle={4}
+                      dataKey="value"
+                      nameKey="name"
+                    >
+                      {departmentSplit.map((d) => (
+                        <Cell key={d.name} fill={d.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      formatter={(value, name) => [`${value} employees`, name]}
+                      contentStyle={{
+                        backgroundColor: 'hsl(var(--popover))',
+                        border: '1px solid hsl(var(--border))',
+                        borderRadius: 8,
+                        fontSize: 12,
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="grid grid-cols-2 gap-2 mt-2">
                   {departmentSplit.map((d) => (
-                    <Cell key={d.name} fill={d.color} />
+                    <div key={d.name} className="flex items-center gap-2 text-xs">
+                      <span className="size-2 rounded-full" style={{ background: d.color }} />
+                      <span className="text-muted-foreground truncate">{d.name}</span>
+                      <span className="ml-auto font-semibold">{d.pct}%</span>
+                    </div>
                   ))}
-                </Pie>
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'hsl(var(--popover))',
-                    border: '1px solid hsl(var(--border))',
-                    borderRadius: 8,
-                    fontSize: 12,
-                  }}
-                />
-              </PieChart>
-            </ResponsiveContainer>
-            <div className="grid grid-cols-2 gap-2 mt-2">
-              {departmentSplit.map((d) => (
-                <div key={d.name} className="flex items-center gap-2 text-xs">
-                  <span className="size-2 rounded-full" style={{ background: d.color }} />
-                  <span className="text-muted-foreground">{d.name}</span>
-                  <span className="ml-auto font-semibold">{d.value}%</span>
                 </div>
-              ))}
-            </div>
+              </>
+            ) : (
+              <div className="h-full grid place-items-center text-center">
+                <div>
+                  <Users className="size-8 mx-auto text-muted-foreground/50 mb-2" />
+                  <p className="text-sm text-muted-foreground">Assign departments to see the workforce mix.</p>
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>

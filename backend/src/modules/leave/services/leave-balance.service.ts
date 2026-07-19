@@ -3,6 +3,42 @@ import { LeavePolicyService } from './leave-policy.service';
 
 const prisma = new PrismaClient();
 
+export interface LeaveBalanceInputs {
+  accrualRate?: number | null;
+  monthsElapsed: number;
+  used: number;
+  carryForwardEnabled?: boolean | null;
+  maxCarryForward?: number | null;
+  previousBalance?: number;
+}
+
+export interface LeaveBalanceResult {
+  accrued: number;
+  used: number;
+  carryForward: number;
+  balance: number;
+}
+
+/**
+ * Pure leave-balance math, extracted so it can be unit tested without a DB.
+ * balance = accrued + carryForward - used, where accrued is prorated by months
+ * elapsed and carryForward is capped by policy.maxCarryForward.
+ */
+export function computeLeaveBalance(inputs: LeaveBalanceInputs): LeaveBalanceResult {
+  const accrued = inputs.accrualRate ? inputs.monthsElapsed * inputs.accrualRate : 0;
+
+  let carryForward = 0;
+  if (inputs.carryForwardEnabled && typeof inputs.previousBalance === 'number') {
+    carryForward =
+      typeof inputs.maxCarryForward === 'number' && inputs.maxCarryForward !== null
+        ? Math.min(inputs.previousBalance, inputs.maxCarryForward)
+        : inputs.previousBalance;
+  }
+
+  const balance = accrued + carryForward - inputs.used;
+  return { accrued, used: inputs.used, carryForward, balance };
+}
+
 export class LeaveBalanceService {
   /**
    * Calculate and update leave balance
@@ -48,10 +84,6 @@ export class LeaveBalanceService {
         (currentDate.getFullYear() - year) * 12
     );
 
-    const accrued = policy.accrualRate
-      ? monthsElapsed * policy.accrualRate
-      : 0;
-
     // Get used leaves
     const leaves = await prisma.leave.findMany({
       where: {
@@ -67,17 +99,19 @@ export class LeaveBalanceService {
 
     const used = leaves.reduce((sum, leave) => sum + leave.days, 0);
 
-    // Calculate carry forward
-    let carryForward = 0;
-    if (policy.carryForward && balance) {
-      const previousYearBalance = balance.balance;
-      carryForward = policy.maxCarryForward
-        ? Math.min(previousYearBalance, policy.maxCarryForward)
-        : previousYearBalance;
-    }
-
-    // Calculate current balance
-    const currentBalance = accrued + carryForward - used;
+    // Delegate the arithmetic to the pure helper (unit tested).
+    const {
+      accrued,
+      carryForward,
+      balance: currentBalance,
+    } = computeLeaveBalance({
+      accrualRate: policy.accrualRate,
+      monthsElapsed,
+      used,
+      carryForwardEnabled: policy.carryForward,
+      maxCarryForward: policy.maxCarryForward,
+      previousBalance: balance?.balance,
+    });
 
     // Update or create balance
     if (balance) {

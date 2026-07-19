@@ -102,6 +102,103 @@ const TEMPLATES = [
       <p>For {{company.name}},<br/>HR Team</p>
     `,
   },
+  {
+    name: 'Joining Form',
+    type: 'JOINING_FORM',
+    description: 'Collected on the employee\u2019s first day to capture joining details.',
+    emailSubject: 'Welcome to {{company.name}} \u2014 your joining form',
+    emailIntro: 'Welcome aboard! Please review and complete your joining form.',
+    htmlBody: `
+      <h1>Employee Joining Form</h1>
+      <p><strong>Date:</strong> {{date.today}}</p>
+      <table style="width:100%;border-collapse:collapse">
+        <tr><td><strong>Full Name</strong></td><td>{{employee.fullName}}</td></tr>
+        <tr><td><strong>Employee ID</strong></td><td>{{employee.employeeId}}</td></tr>
+        <tr><td><strong>Designation</strong></td><td>{{employee.designation}}</td></tr>
+        <tr><td><strong>Department</strong></td><td>{{employee.department}}</td></tr>
+        <tr><td><strong>Date of Joining</strong></td><td>{{employee.joiningDate}}</td></tr>
+      </table>
+      <p>I confirm that the information provided above is accurate to the best of my knowledge.</p>
+      <p>Signature: ____________________ &nbsp;&nbsp; Date: {{date.today}}</p>
+    `,
+  },
+  {
+    name: 'Zero Tolerance Policy (ZTL)',
+    type: 'ZERO_TOLERANCE',
+    description: 'Acknowledgement of the company zero-tolerance policy.',
+    emailSubject: 'Zero Tolerance Policy \u2014 acknowledgement required',
+    emailIntro: 'Please read and acknowledge the zero-tolerance policy below.',
+    htmlBody: `
+      <h1>Zero Tolerance Policy</h1>
+      <p><strong>Date:</strong> {{date.today}}</p>
+      <p>Dear {{employee.fullName}},</p>
+      <p><strong>{{company.name}}</strong> maintains a strict zero-tolerance stance towards harassment, discrimination, substance abuse, workplace violence, bribery and any conduct that violates the law or our code of conduct.</p>
+      <p>Any breach will result in immediate disciplinary action, up to and including termination, and may be reported to the appropriate authorities.</p>
+      <p>By signing below, I acknowledge that I have read, understood and agree to abide by this policy.</p>
+      <p>Signature: ____________________ &nbsp;&nbsp; Employee ID: {{employee.employeeId}}</p>
+    `,
+  },
+  {
+    name: 'Company Handbook Acknowledgement',
+    type: 'COMPANY_HANDBOOK',
+    description: 'Confirms the employee has received and read the company handbook.',
+    emailSubject: 'Company Handbook \u2014 {{company.name}}',
+    emailIntro: 'Please review the company handbook and acknowledge receipt.',
+    htmlBody: `
+      <h1>Company Handbook Acknowledgement</h1>
+      <p><strong>Date:</strong> {{date.today}}</p>
+      <p>Dear {{employee.fullName}},</p>
+      <p>This acknowledges that you have received the {{company.name}} Employee Handbook, which outlines the company\u2019s policies, code of conduct, leave rules, working hours and statutory entitlements applicable in your jurisdiction.</p>
+      <p>You are expected to familiarise yourself with its contents. The handbook may be updated from time to time and supersedes any prior verbal or written understanding.</p>
+      <p>By signing below, I acknowledge receipt and understanding of the handbook.</p>
+      <p>Signature: ____________________ &nbsp;&nbsp; Employee ID: {{employee.employeeId}}</p>
+    `,
+  },
+  {
+    name: 'Termination Letter',
+    type: 'TERMINATION_LETTER',
+    description: 'Formal notice of termination of employment.',
+    emailSubject: 'Notice of termination \u2014 {{company.name}}',
+    emailIntro: 'Please find the formal notice below.',
+    htmlBody: `
+      <h1>Termination of Employment</h1>
+      <p><strong>Date:</strong> {{date.today}}</p>
+      <p>Dear {{employee.fullName}} ({{employee.employeeId}}),</p>
+      <p>This letter serves as formal notice that your employment with <strong>{{company.name}}</strong> as <strong>{{employee.designation}}</strong> will be terminated with effect from {{date.today}}, in accordance with the terms of your appointment and applicable law.</p>
+      <p>You are requested to complete all exit formalities and hand over company property. Your full and final settlement will be processed as per policy.</p>
+      <br/>
+      <p>For {{company.name}},<br/>HR Team</p>
+    `,
+  },
+  {
+    name: 'Salary Slip',
+    type: 'SALARY_SLIP',
+    description: 'Monthly payslip template populated from payroll.',
+    emailSubject: 'Your salary slip for {{payroll.period}}',
+    emailIntro: 'Please find your salary slip for the month below.',
+    htmlBody: `
+      <h1>Salary Slip \u2014 {{payroll.period}}</h1>
+      <p><strong>{{company.name}}</strong></p>
+      <table style="width:100%;border-collapse:collapse">
+        <tr><td><strong>Employee</strong></td><td>{{employee.fullName}} ({{employee.employeeId}})</td></tr>
+        <tr><td><strong>Designation</strong></td><td>{{employee.designation}}</td></tr>
+        <tr><td><strong>Days Paid</strong></td><td>{{payroll.attendanceDays}}</td></tr>
+      </table>
+      <h3>Earnings</h3>
+      <table style="width:100%;border-collapse:collapse">
+        <tr><td>Basic + Allowances</td><td style="text-align:right">{{payroll.baseSalary}}</td></tr>
+      </table>
+      <h3>Deductions</h3>
+      <table style="width:100%;border-collapse:collapse">
+        <tr><td>PF</td><td style="text-align:right">{{payroll.pf}}</td></tr>
+        <tr><td>ESI</td><td style="text-align:right">{{payroll.esi}}</td></tr>
+        <tr><td>Professional Tax</td><td style="text-align:right">{{payroll.pt}}</td></tr>
+        <tr><td>TDS</td><td style="text-align:right">{{payroll.tds}}</td></tr>
+      </table>
+      <h2>Net Pay: {{payroll.netSalary}}</h2>
+      <p style="font-size:12px;color:#666">This is a system-generated salary slip and does not require a signature.</p>
+    `,
+  },
 ];
 
 async function main() {

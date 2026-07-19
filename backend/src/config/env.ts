@@ -27,11 +27,29 @@ const envSchema = z.object({
   JWT_SECRET: z
     .string()
     .min(16, 'JWT_SECRET must be at least 16 characters'),
+  // Key for encrypting PII/KYC fields at rest (AES-256-GCM). Any string; it is
+  // hashed to a 32-byte key. Keep it stable — rotating it makes existing
+  // ciphertext undecryptable. Recommended: 32+ random chars.
+  DATA_ENCRYPTION_KEY: z.string().min(16).optional(),
   JWT_EXPIRES_IN: z.string().default('7d'),
+  // Short-lived access token (web + mobile). Refresh tokens are opaque and
+  // stored server-side (Redis), so this stays small.
+  ACCESS_TOKEN_TTL: z.string().default('15m'),
+  // Refresh token lifetime in days (used for the Redis TTL + cookie maxAge).
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
+  // Account lockout tuning (per-account, backed by Redis).
+  LOGIN_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
+  LOGIN_LOCKOUT_MINUTES: z.coerce.number().int().positive().default(15),
 
   // ---- HTTP ----
   CORS_ORIGIN: z.string().optional(),
   FRONTEND_URL: z.string().url().optional(),
+  // Root domain used for auth cookies, e.g. ".grandhr.in" so the cookie is
+  // shared between grandhr.in and api.grandhr.in. Leave unset in local dev.
+  COOKIE_DOMAIN: z.string().optional(),
+
+  // ---- Redis (rate limiting, refresh tokens, lockout) ----
+  REDIS_URL: z.string().optional(),
 
   // ---- Email ----
   SMTP_HOST: z.string().optional(),
@@ -95,7 +113,10 @@ if (data.NODE_ENV === 'production') {
     productionWarnings.push('VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY missing — Web Push notifications disabled.');
   }
   if (!data.SENTRY_DSN) productionWarnings.push('SENTRY_DSN not set — server errors will only be logged locally.');
-}
+  if (!data.DATA_ENCRYPTION_KEY) productionWarnings.push('DATA_ENCRYPTION_KEY not set — employee KYC/PII will be stored UNENCRYPTED. Set a stable secret to enable at-rest encryption.');
+  if (!data.REDIS_URL) productionWarnings.push('REDIS_URL not set — rate limiting, refresh tokens and login lockout will use an in-memory fallback that does NOT work across multiple instances.');
+  if (!data.COOKIE_DOMAIN) productionWarnings.push('COOKIE_DOMAIN not set — auth cookies will not be shared across app/api subdomains.');
+  }
 if (productionWarnings.length > 0) {
   console.warn('[env] Production warnings:\n' + productionWarnings.map((w) => '  · ' + w).join('\n'));
 }
@@ -109,12 +130,19 @@ export const env = {
   DATABASE_URL: data.DATABASE_URL || '',
   DIRECT_URL: data.DIRECT_URL,
   JWT_SECRET: data.JWT_SECRET || 'unsafe-dev-secret',
+  DATA_ENCRYPTION_KEY: data.DATA_ENCRYPTION_KEY,
   JWT_EXPIRES_IN: data.JWT_EXPIRES_IN || '7d',
+  ACCESS_TOKEN_TTL: data.ACCESS_TOKEN_TTL || '15m',
+  REFRESH_TOKEN_TTL_DAYS: data.REFRESH_TOKEN_TTL_DAYS ?? 30,
+  LOGIN_MAX_ATTEMPTS: data.LOGIN_MAX_ATTEMPTS ?? 5,
+  LOGIN_LOCKOUT_MINUTES: data.LOGIN_LOCKOUT_MINUTES ?? 15,
   CORS_ORIGIN: data.CORS_ORIGIN,
   CORS_ORIGINS: data.CORS_ORIGIN
     ? data.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
     : [],
   FRONTEND_URL: data.FRONTEND_URL,
+  COOKIE_DOMAIN: data.COOKIE_DOMAIN,
+  REDIS_URL: data.REDIS_URL,
   SMTP: {
     host: data.SMTP_HOST,
     port: data.SMTP_PORT,

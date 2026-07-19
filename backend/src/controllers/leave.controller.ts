@@ -5,6 +5,8 @@ import { sendRenderedEmail } from '../utils/email.util';
 import { renderLeaveDecisionEmail } from '../utils/email-templates';
 import { createNotificationHelper } from './notification.controller';
 import prisma from '../lib/prisma';
+import { LeaveBalanceService } from '../modules/leave/services/leave-balance.service';
+import { LeaveType } from '@prisma/client';
 
 const applyLeaveSchema = z.object({
   type: z.enum(['SICK_LEAVE', 'CASUAL_LEAVE', 'EARNED_LEAVE', 'MATERNITY_LEAVE', 'PATERNITY_LEAVE', 'COMP_OFF', 'LOP']),
@@ -56,6 +58,25 @@ export const applyLeave = async (req: AuthRequest, res: Response) => {
 
     const days = calculateDays(startDate, endDate);
 
+    // Balance check (skipped for LOP, which is unpaid and has no quota). If no
+    // policy exists for the type we allow the request rather than hard-blocking.
+    if (data.type !== 'LOP') {
+      try {
+        const bal = await LeaveBalanceService.getBalance(
+          user.employee.id,
+          data.type as LeaveType,
+          startDate.getFullYear(),
+        );
+        if (bal && bal.balance < days) {
+          return res.status(400).json({
+            message: `Insufficient ${getLeaveTypeLabel(data.type)} balance. Available: ${bal.balance} day(s), requested: ${days}.`,
+          });
+        }
+      } catch {
+        // No policy configured for this type — allow the request through.
+      }
+    }
+
     const leave = await prisma.leave.create({
       data: {
         employeeId: user.employee.id,
@@ -76,18 +97,31 @@ export const applyLeave = async (req: AuthRequest, res: Response) => {
       '/employee/leaves'
     );
 
-    // Notify HR/Managers about new leave request
+    // Notify approvers. The employee's assigned manager is the primary approver;
+    // HR/Company admins are also notified as a fallback / for oversight.
+    const notifyUserIds = new Set<string>();
+
+    if (user.employee.managerId) {
+      const manager = await prisma.employee.findUnique({
+        where: { id: user.employee.managerId },
+        select: { userId: true },
+      });
+      if (manager?.userId) notifyUserIds.add(manager.userId);
+    }
+
     const hrUsers = await prisma.user.findMany({
       where: {
-        role: { in: ['COMPANY_ADMIN', 'HR', 'MANAGER'] as const },
+        role: { in: ['COMPANY_ADMIN', 'HR'] as const },
         isActive: true,
         ...(req.companyId ? { employee: { companyId: req.companyId } } : {}),
       },
+      select: { id: true },
     });
+    hrUsers.forEach((hr) => notifyUserIds.add(hr.id));
 
-    for (const hr of hrUsers) {
+    for (const approverId of notifyUserIds) {
       await createNotificationHelper(
-        hr.id,
+        approverId,
         'New Leave Request',
         `${user.employee.firstName} ${user.employee.lastName} has applied for ${getLeaveTypeLabel(data.type)} (${days} days).`,
         'LEAVE',
@@ -239,7 +273,7 @@ export const updateLeaveStatus = async (req: AuthRequest, res: Response) => {
     // Verify company ownership before updating
     const existingLeave = await prisma.leave.findUnique({
       where: { id },
-      include: { employee: { select: { companyId: true } } },
+      include: { employee: { select: { companyId: true, managerId: true } } },
     });
     if (!existingLeave) {
       return res.status(404).json({ message: 'Leave not found' });
@@ -247,6 +281,21 @@ export const updateLeaveStatus = async (req: AuthRequest, res: Response) => {
     if (req.companyId && existingLeave.employee?.companyId && existingLeave.employee.companyId !== req.companyId) {
       return res.status(403).json({ message: 'Access denied' });
     }
+
+    // Manager approval routing: a MANAGER may only act on their own team's
+    // requests. HR / company / super admins can act on anyone in the company.
+    if (req.userRole === 'MANAGER') {
+      const approver = await prisma.user.findUnique({
+        where: { id: req.userId! },
+        select: { employee: { select: { id: true } } },
+      });
+      const approverEmployeeId = approver?.employee?.id;
+      if (!approverEmployeeId || existingLeave.employee?.managerId !== approverEmployeeId) {
+        return res.status(403).json({ message: 'You can only approve leaves for your own team.' });
+      }
+    }
+
+    const oldStatus = existingLeave.status;
 
     const leave = await prisma.leave.update({
       where: { id },
@@ -259,6 +308,21 @@ export const updateLeaveStatus = async (req: AuthRequest, res: Response) => {
         },
       },
     });
+
+    // Recompute the leave balance from source of truth (approved leaves) so the
+    // employee's remaining quota reflects this decision. Safe for approve,
+    // reject and cancel transitions. LOP has no quota.
+    if (oldStatus !== status && leave.type !== 'LOP') {
+      try {
+        await LeaveBalanceService.calculateBalance(
+          leave.employeeId,
+          leave.type,
+          new Date(leave.startDate).getFullYear(),
+        );
+      } catch {
+        // No policy for this type — nothing to recompute.
+      }
+    }
 
     // Get approver info
     const approver = await prisma.user.findUnique({
@@ -365,23 +429,26 @@ export const getLeaveBalance = async (req: AuthRequest, res: Response) => {
 
     const currentYear = new Date().getFullYear();
 
-    const balances = await prisma.leaveBalance.findMany({
-      where: { employeeId: user.employee.id, year: currentYear },
-    });
-
-    if (balances.length > 0) {
-      const result: Record<string, { total: number; used: number; remaining: number }> = {};
-      balances.forEach(b => {
-        result[b.leaveType] = {
-          total: b.accrued + b.carryForward,
-          used: b.used,
-          remaining: b.balance,
-        };
-      });
-      return res.json({ year: currentYear, balances: result });
+    // Compute real balances from the company's leave policies + approved leaves.
+    // getAllBalances lazily creates any missing balance rows from policy.
+    try {
+      const computed = await LeaveBalanceService.getAllBalances(user.employee.id, currentYear);
+      if (computed.length > 0) {
+        const result: Record<string, { total: number; used: number; remaining: number }> = {};
+        computed.forEach((b) => {
+          result[b.leaveType] = {
+            total: b.accrued + b.carryForward,
+            used: b.used,
+            remaining: b.balance,
+          };
+        });
+        return res.json({ year: currentYear, balances: result });
+      }
+    } catch {
+      // Fall through to the legacy computation below.
     }
 
-    // Fallback: calculate from leave records
+    // Fallback: calculate from leave records (used only when no policies exist)
     const approvedLeaves = await prisma.leave.findMany({
       where: {
         employeeId: user.employee.id,
