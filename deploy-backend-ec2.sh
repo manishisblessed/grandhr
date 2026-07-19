@@ -16,9 +16,9 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
-# Reads a KEY's value from backend/.env (strips quotes + surrounding whitespace).
+# Reads a KEY's value from backend/.env (strips CR, quotes + surrounding whitespace).
 env_val() {
-  grep -E "^$1=" "$ENV_FILE" | head -n1 | cut -d= -f2- | tr -d '"'"'"'' | xargs || true
+  grep -E "^$1=" "$ENV_FILE" | head -n1 | cut -d= -f2- | tr -d '\r' | tr -d '"'"'"'' | xargs || true
 }
 
 MISSING=0
