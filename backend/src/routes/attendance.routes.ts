@@ -9,6 +9,10 @@ import {
   markAttendance,
   getMonthlySummary,
   generateMonthlySummaries,
+  requestRegularization,
+  getMyRegularizations,
+  listRegularizations,
+  processRegularizationRequest,
 } from '../controllers/attendance.controller';
 import { authenticate, authorize } from '../middleware/auth.middleware';
 
@@ -24,6 +28,11 @@ router.post('/summary/generate', authenticate, authorize(...HR_ROLES), generateM
 router.get('/employee/:employeeId', authenticate, authorize(...HR_ROLES), getAttendance);
 router.get('/date/:date', authenticate, authorize(...HR_ROLES), getAttendanceByDate);
 router.post('/mark', authenticate, authorize(...HR_ROLES), markAttendance);
+// Regularization: employees request a punch fix; HR approves/rejects.
+router.post('/regularization', authenticate, requestRegularization);
+router.get('/regularization/mine', authenticate, getMyRegularizations);
+router.get('/regularization', authenticate, authorize(...HR_ROLES), listRegularizations);
+router.put('/regularization/:id', authenticate, authorize(...HR_ROLES), processRegularizationRequest);
 router.put('/:id', authenticate, authorize(...HR_ROLES), updateAttendance);
 
 export default router;

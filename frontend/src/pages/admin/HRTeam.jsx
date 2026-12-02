@@ -27,6 +27,7 @@ import {
   Loader2,
   Filter,
   X,
+  TrendingUp,
 } from 'lucide-react';
 
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/card';
@@ -62,6 +63,7 @@ import {
 } from '../../components/ui/dropdown-menu';
 
 import { employeesApi } from '../../api/employees';
+import { LifecycleDialog } from './LifecycleDialog';
 import { formatDate, getInitials, cn } from '../../lib/utils';
 
 const ROLES = [
@@ -88,6 +90,7 @@ export default function HRTeam() {
   const [viewing, setViewing] = useState(null);
   const [assigning, setAssigning] = useState(null);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [lifecycleFor, setLifecycleFor] = useState(null);
 
   const { data, isLoading, isFetching } = useQuery({
     queryKey: ['hr-employees', { search, page }],
@@ -265,6 +268,7 @@ export default function HRTeam() {
                           onView={() => setViewing(emp)}
                           onAssign={() => setAssigning(emp)}
                           onResend={() => resendMut.mutate(emp.id)}
+                          onLifecycle={() => setLifecycleFor(emp)}
                           onDeactivate={() => {
                             if (window.confirm(`Deactivate ${emp.firstName}? They won't be able to log in.`)) {
                               removeMut.mutate(emp.id);
@@ -288,6 +292,7 @@ export default function HRTeam() {
                       onView={() => setViewing(emp)}
                       onAssign={() => setAssigning(emp)}
                       onResend={() => resendMut.mutate(emp.id)}
+                      onLifecycle={() => setLifecycleFor(emp)}
                       onDeactivate={() => {
                         if (window.confirm(`Deactivate ${emp.firstName}?`)) removeMut.mutate(emp.id);
                       }}
@@ -354,6 +359,11 @@ export default function HRTeam() {
           )}
         </DialogContent>
       </Dialog>
+
+      {/* Lifecycle dialog (P4) */}
+      {lifecycleFor ? (
+        <LifecycleDialog employee={lifecycleFor} onClose={() => setLifecycleFor(null)} />
+      ) : null}
 
       {/* View / quick-detail dialog */}
       <Dialog open={!!viewing} onOpenChange={(o) => !o && setViewing(null)}>
@@ -485,7 +495,7 @@ function StatCard({ label, value, icon: Icon, accent }) {
   );
 }
 
-function EmployeeRow({ employee, onView, onAssign, onResend, onDeactivate, isResending }) {
+function EmployeeRow({ employee, onView, onAssign, onResend, onLifecycle, onDeactivate, isResending }) {
   const role = employee.user?.role || 'EMPLOYEE';
   return (
     <motion.tr
@@ -539,6 +549,9 @@ function EmployeeRow({ employee, onView, onAssign, onResend, onDeactivate, isRes
               {isResending ? <Loader2 className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
               Re-send credentials
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onLifecycle}>
+              <TrendingUp className="size-4" /> Lifecycle & exit
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
               onSelect={onDeactivate}
@@ -553,7 +566,7 @@ function EmployeeRow({ employee, onView, onAssign, onResend, onDeactivate, isRes
   );
 }
 
-function EmployeeMobileRow({ employee, onView, onAssign, onResend, onDeactivate }) {
+function EmployeeMobileRow({ employee, onView, onAssign, onResend, onLifecycle, onDeactivate }) {
   const role = employee.user?.role || 'EMPLOYEE';
   return (
     <motion.div
@@ -584,6 +597,7 @@ function EmployeeMobileRow({ employee, onView, onAssign, onResend, onDeactivate 
           <DropdownMenuItem onSelect={onView}><Eye className="size-4" /> View</DropdownMenuItem>
           <DropdownMenuItem onSelect={onAssign}><Users className="size-4" /> Assign manager</DropdownMenuItem>
           <DropdownMenuItem onSelect={onResend}><KeyRound className="size-4" /> Re-send credentials</DropdownMenuItem>
+          <DropdownMenuItem onSelect={onLifecycle}><TrendingUp className="size-4" /> Lifecycle & exit</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={onDeactivate} className="text-destructive focus:text-destructive">
             <Trash2 className="size-4" /> Deactivate

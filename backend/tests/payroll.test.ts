@@ -58,11 +58,12 @@ describe('PayrollService.calculateTDS', () => {
 
   it('applies 5% slab between 2.5L and 5L', () => {
     // 30000/mo -> 360000/yr; tax = (360000-250000)*5% = 5500/yr -> 458.33/mo
-    expect(PayrollService.calculateTDS(30000)).toBeCloseTo(5500 / 12, 4);
+    // (engine rounds monthly TDS to 2dp)
+    expect(PayrollService.calculateTDS(30000)).toBeCloseTo(5500 / 12, 2);
   });
 
   it('applies the 20% slab correctly', () => {
     // 70000/mo -> 840000/yr; tax = 12500 + (840000-500000)*20% = 80500/yr
-    expect(PayrollService.calculateTDS(70000)).toBeCloseTo(80500 / 12, 4);
+    expect(PayrollService.calculateTDS(70000)).toBeCloseTo(80500 / 12, 2);
   });
 });

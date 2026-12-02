@@ -22,14 +22,36 @@ import {
   Send,
   PartyPopper,
   Quote,
-  Star,
 } from 'lucide-react';
 
 import { Button } from '../../components/ui/button';
 import { Badge } from '../../components/ui/badge';
 // Lazy-load the heavy 3D scene so three.js never blocks the landing page first paint.
 const HeroScene3D = lazy(() => import('../../components/shared/HeroScene3D'));
-import { MeshGradient } from '../../components/shared/BackgroundFX';
+// Three-free import path: pulling MeshGradient from BackgroundFX would drag
+// the ~800KB three.js vendor chunk into the eager landing bundle.
+import { MeshGradient } from '../../components/shared/MeshGradient';
+
+/**
+ * Mount the decorative 3D hero only on large screens, after the page is idle,
+ * and never for users who prefer reduced motion. Keeps the landing page's
+ * initial JS small — the three.js chunk is ~800KB alone.
+ */
+function useWants3D() {
+  const [wants, setWants] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const big = window.matchMedia('(min-width: 1024px)').matches;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!big || reduced) return;
+    const idle = window.requestIdleCallback || ((cb) => setTimeout(cb, 1500));
+    const handle = idle(() => setWants(true));
+    return () => {
+      (window.cancelIdleCallback || clearTimeout)(handle);
+    };
+  }, []);
+  return wants;
+}
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import Footer from '../../components/Footer';
@@ -97,8 +119,8 @@ const steps = [
 const trustItems = [
   { icon: ShieldCheck, label: 'Role-based access', desc: 'Granular permissions, audited.' },
   { icon: Lock, label: 'Encrypted at rest', desc: 'AES-256 storage on Neon Postgres.' },
-  { icon: Server, label: '99.95% uptime', desc: 'Multi-region failover ready.' },
-  { icon: Award, label: 'GDPR + SOC 2 ready', desc: 'Compliance hooks built-in.' },
+  { icon: Server, label: 'Automated backups', desc: 'Your data is backed up daily.' },
+  { icon: Award, label: 'Privacy-first', desc: 'Data export + erasure rights built in.' },
 ];
 
 export default function LandingNew() {
@@ -108,6 +130,7 @@ export default function LandingNew() {
   const { scrollYProgress } = useScroll({ target: heroRef, offset: ['start start', 'end start'] });
   const heroY = useTransform(scrollYProgress, [0, 1], [0, 120]);
   const heroOpacity = useTransform(scrollYProgress, [0, 1], [1, 0.4]);
+  const wants3D = useWants3D();
 
   return (
     <div className="relative min-h-screen w-full overflow-x-hidden bg-background text-foreground">
@@ -155,9 +178,11 @@ export default function LandingNew() {
       {/* HERO */}
       <section ref={heroRef} className="relative min-h-[100svh] flex items-center pt-32 pb-20 overflow-hidden">
         <MeshGradient />
-        <Suspense fallback={null}>
-          <HeroScene3D />
-        </Suspense>
+        {wants3D && (
+          <Suspense fallback={null}>
+            <HeroScene3D />
+          </Suspense>
+        )}
 
         <div className="absolute inset-0 pointer-events-none" />
         <motion.div
@@ -317,7 +342,7 @@ export default function LandingNew() {
         </div>
       </section>
 
-      {/* TESTIMONIAL */}
+      {/* VALUE PROP — one honest pitch instead of a fabricated testimonial */}
       <section className="relative section">
         <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
           <motion.figure
@@ -329,24 +354,14 @@ export default function LandingNew() {
           >
             <Quote className="absolute top-6 left-6 size-10 text-primary/20" />
             <Quote className="absolute bottom-6 right-6 size-10 text-primary/20 rotate-180" />
-            <div className="flex justify-center gap-1 mb-4">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Star key={i} className="size-5 fill-amber-400 text-amber-400" />
-              ))}
-            </div>
             <blockquote className="font-display text-xl md:text-2xl leading-relaxed">
-              "We replaced three different tools — our HR letter generator, attendance system, and payroll
-              spreadsheet — with GrandHR in a single Friday afternoon. Our team's first reaction was
-              <span className="text-gradient-primary"> 'finally, software that doesn't feel from 2009'.</span>"
+              Replace your HR letter generator, attendance register, and payroll spreadsheet with
+              <span className="text-gradient-primary"> one tool your whole team can use from day one.</span>
             </blockquote>
-            <figcaption className="mt-6 inline-flex items-center gap-3">
-              <div className="size-10 rounded-full bg-gradient-to-br from-primary to-accent grid place-items-center text-white font-bold">
-                AS
-              </div>
-              <div className="text-left">
-                <p className="font-semibold text-sm">Aanya Sharma</p>
-                <p className="text-xs text-muted-foreground">Head of People · 240-employee SaaS company</p>
-              </div>
+            <figcaption className="mt-6">
+              <p className="text-sm text-muted-foreground">
+                Built for Indian SMBs — PF, ESI, PT and TDS included.
+              </p>
             </figcaption>
           </motion.figure>
         </div>

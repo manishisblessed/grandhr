@@ -3,6 +3,7 @@ import { AutomationService } from '../services/automation.service';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
+import { companyWhere, ownsCompany } from '../utils/scope';
 
 const createJobSchema = z.object({
   name: z.string().min(1),
@@ -15,9 +16,7 @@ const createJobSchema = z.object({
 export const getAutomationJobs = async (req: AuthRequest, res: Response) => {
   try {
     const jobs = await prisma.automationJob.findMany({
-      where: {
-        ...(req.companyId ? { companyId: req.companyId } : {}),
-      },
+      where: companyWhere(req),
       orderBy: { createdAt: 'desc' },
     });
 
@@ -36,12 +35,18 @@ export const createAutomationJob = async (req: AuthRequest, res: Response) => {
       return res.status(403).json({ message: 'Unauthorized' });
     }
 
+    // A job must always belong to exactly one company: a companyId-less job
+    // would run payroll/attendance across every tenant.
+    if (!req.companyId) {
+      return res.status(400).json({ message: 'Automation jobs must belong to a company' });
+    }
+
     // Calculate next run time (simplified - would use cron parser in production)
     const nextRun = calculateNextRun(data.schedule);
 
     const job = await prisma.automationJob.create({
       data: {
-        companyId: req.companyId || undefined,
+        companyId: req.companyId,
         name: data.name,
         type: data.type,
         schedule: data.schedule,
@@ -77,8 +82,12 @@ export const runAutomationJob = async (req: AuthRequest, res: Response) => {
     }
 
     // Company ownership check
-    if (req.companyId && job.companyId !== req.companyId) {
-      return res.status(403).json({ message: 'Access denied' });
+    if (!ownsCompany(req, job.companyId)) {
+      return res.status(404).json({ message: 'Job not found' });
+    }
+    // Never run a company-less legacy job: it would act on every tenant.
+    if (!job.companyId) {
+      return res.status(400).json({ message: 'This job has no company and cannot be run. Recreate it.' });
     }
 
     // Update job status
@@ -152,8 +161,8 @@ export const toggleAutomationJob = async (req: AuthRequest, res: Response) => {
     }
 
     // Company ownership check
-    if (req.companyId && job.companyId !== req.companyId) {
-      return res.status(403).json({ message: 'Access denied' });
+    if (!ownsCompany(req, job.companyId)) {
+      return res.status(404).json({ message: 'Job not found' });
     }
 
     const updated = await prisma.automationJob.update({
@@ -182,8 +191,8 @@ export const deleteAutomationJob = async (req: AuthRequest, res: Response) => {
     }
 
     // Company ownership check
-    if (req.companyId && job.companyId !== req.companyId) {
-      return res.status(403).json({ message: 'Access denied' });
+    if (!ownsCompany(req, job.companyId)) {
+      return res.status(404).json({ message: 'Job not found' });
     }
 
     await prisma.automationJob.delete({

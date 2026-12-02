@@ -5,7 +5,11 @@ import {
   StyleSheet,
   FlatList,
   RefreshControl,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import Card from '../../components/common/Card';
 import Badge from '../../components/common/Badge';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -35,6 +39,22 @@ export default function SalarySlipScreen() {
   const [payrolls, setPayrolls] = useState<Payroll[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const onDownload = async (item: Payroll) => {
+    if (downloadingId) return;
+    setDownloadingId(item.id);
+    try {
+      await PayrollService.downloadPayslipAndShare(
+        item.id,
+        `Payslip_${MONTHS[item.month - 1]}_${item.year}`,
+      );
+    } catch {
+      Alert.alert('Download failed', 'Could not download the payslip. Please try again.');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   const fetchPayrolls = useCallback(async () => {
     try {
@@ -91,6 +111,23 @@ export default function SalarySlipScreen() {
         <Text style={styles.netLabel}>Net Salary</Text>
         <Text style={styles.netValue}>{formatCurrency(item.netSalary)}</Text>
       </View>
+
+      <TouchableOpacity
+        style={styles.downloadBtn}
+        onPress={() => onDownload(item)}
+        disabled={downloadingId === item.id}
+        accessibilityRole="button"
+        accessibilityLabel={`Download payslip for ${MONTHS[item.month - 1]} ${item.year}`}
+      >
+        {downloadingId === item.id ? (
+          <ActivityIndicator size="small" color={Colors.primary} />
+        ) : (
+          <Ionicons name="download-outline" size={16} color={Colors.primary} />
+        )}
+        <Text style={styles.downloadText}>
+          {downloadingId === item.id ? 'Preparing…' : 'Download payslip (PDF)'}
+        </Text>
+      </TouchableOpacity>
     </Card>
   );
 
@@ -177,6 +214,22 @@ const makeStyles = (Colors: ThemeColors) => StyleSheet.create({
   netValue: {
     fontSize: FontSize.lg,
     fontWeight: '700',
+    color: Colors.primary,
+  },
+  downloadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+    marginTop: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  downloadText: {
+    fontSize: FontSize.sm,
+    fontWeight: '600',
     color: Colors.primary,
   },
 });

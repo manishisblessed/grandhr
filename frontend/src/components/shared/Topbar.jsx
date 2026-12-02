@@ -2,6 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Bell,
+  Menu,
   Moon,
   Sun,
   Search,
@@ -28,7 +29,7 @@ import { useNotifications } from '../../contexts/NotificationContext';
 import { getInitials } from '../../lib/utils';
 import { useInstallPrompt } from '../../hooks/useInstallPrompt';
 
-export function Topbar({ title, search = true, actions }) {
+export function Topbar({ title, search = true, actions, onMenuClick }) {
   const navigate = useNavigate();
   const { user, signOut, isHR } = useAuth();
   const { theme, toggleTheme } = useTheme();
@@ -45,6 +46,17 @@ export function Topbar({ title, search = true, actions }) {
   return (
     <header className="sticky top-0 z-30 h-16 border-b border-border/60 bg-card/30 backdrop-blur-xl">
       <div className="flex h-full items-center gap-3 px-4 md:px-6">
+        {onMenuClick ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onMenuClick}
+            aria-label="Open navigation"
+            className="rounded-full md:hidden -ml-1"
+          >
+            <Menu className="size-5" />
+          </Button>
+        ) : null}
         {title ? (
           <h1 className="font-display text-lg font-semibold tracking-tight mr-2">
             {title}
@@ -135,7 +147,7 @@ export function Topbar({ title, search = true, actions }) {
               <UserIcon className="size-4" />
               Profile
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => navigate('/hr/settings')}>
+            <DropdownMenuItem onClick={() => navigate('/hr/security')}>
               <Settings className="size-4" />
               Settings
             </DropdownMenuItem>

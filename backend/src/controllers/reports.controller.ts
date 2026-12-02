@@ -1,6 +1,8 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
-import prisma from '../lib/prisma';
+import prisma, { toNumber } from '../lib/prisma';
+import { companyWhere, employeeCompanyWhere } from '../utils/scope';
+import { decryptJson } from '../utils/encryption';
 
 // ---------------------- helpers ----------------------
 
@@ -34,9 +36,13 @@ const monthsBack = (n: number, ref = new Date()): Array<{ year: number; month: n
   return out;
 };
 
-const csvCell = (value: unknown): string => {
+export const csvCell = (value: unknown): string => {
   if (value === null || value === undefined) return '';
-  const s = String(value);
+  let s = String(value);
+  // Formula-injection guard: Excel/Sheets execute cells starting with = + - @
+  // (names and departments are attacker-controlled text). Prefix with ' so
+  // they render as text instead of being evaluated.
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 };
@@ -88,7 +94,7 @@ export const getHeadcountReport = async (req: AuthRequest, res: Response) => {
     const earliestStart = startOfMonth(months[0].year, months[0].month);
     const latestEnd = endOfMonth(today.getFullYear(), today.getMonth() + 1);
 
-    const companyFilter = req.companyId ? { companyId: req.companyId } : {};
+    const companyFilter = companyWhere(req);
 
     const [allEmployees, departmentRows, statusRows] = await Promise.all([
       prisma.employee.findMany({
@@ -185,7 +191,7 @@ export const getAttendanceReport = async (req: AuthRequest, res: Response) => {
     const from = startOfMonth(year, month);
     const to = endOfMonth(year, month);
 
-    const companyFilter = req.companyId ? { companyId: req.companyId } : {};
+    const companyFilter = companyWhere(req);
 
     const [employees, attendances] = await Promise.all([
       prisma.employee.findMany({
@@ -199,7 +205,7 @@ export const getAttendanceReport = async (req: AuthRequest, res: Response) => {
         },
       }),
       prisma.attendance.findMany({
-        where: { date: { gte: from, lte: to }, ...(req.companyId ? { employee: companyFilter } : {}) },
+        where: { date: { gte: from, lte: to }, ...employeeCompanyWhere(req) },
         select: {
           employeeId: true,
           date: true,
@@ -323,8 +329,8 @@ export const getLeaveReport = async (req: AuthRequest, res: Response) => {
   try {
     const { from, to } = parseRangeParams(req, 12);
 
-    const companyFilter = req.companyId ? { companyId: req.companyId } : {};
-    const employeeRelationFilter = req.companyId ? { employee: companyFilter } : {};
+    const companyFilter = companyWhere(req);
+    const employeeRelationFilter = employeeCompanyWhere(req);
 
     const [leaves, byType, byStatus] = await Promise.all([
       prisma.leave.findMany({
@@ -445,10 +451,10 @@ export const getPayrollReport = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'month and year are required' });
     }
 
-    const companyFilter = req.companyId ? { companyId: req.companyId } : {};
+    const companyFilter = companyWhere(req);
 
     const payrolls = await prisma.payroll.findMany({
-      where: { month, year, ...(req.companyId ? { employee: companyFilter } : {}) },
+      where: { month, year, ...employeeCompanyWhere(req) },
       include: {
         employee: {
           select: {
@@ -477,13 +483,13 @@ export const getPayrollReport = async (req: AuthRequest, res: Response) => {
     const byDeptMap: Record<string, DeptRow> = {};
 
     for (const p of payrolls) {
-      const gross = p.baseSalary + p.allowances;
+      const gross = toNumber(p.baseSalary) + toNumber(p.allowances);
       totals.gross += gross;
-      totals.base += p.baseSalary;
-      totals.allowances += p.allowances;
-      totals.deductions += p.deductions;
-      totals.tax += p.tax;
-      totals.net += p.netSalary;
+      totals.base += toNumber(p.baseSalary);
+      totals.allowances += toNumber(p.allowances);
+      totals.deductions += toNumber(p.deductions);
+      totals.tax += toNumber(p.tax);
+      totals.net += toNumber(p.netSalary);
       statusBreakdown[p.status] = (statusBreakdown[p.status] || 0) + 1;
 
       const deptKey = p.employee.departmentId || '__unassigned__';
@@ -491,7 +497,7 @@ export const getPayrollReport = async (req: AuthRequest, res: Response) => {
       if (!byDeptMap[deptKey]) byDeptMap[deptKey] = { name: deptName, employees: 0, gross: 0, net: 0 };
       byDeptMap[deptKey].employees += 1;
       byDeptMap[deptKey].gross += gross;
-      byDeptMap[deptKey].net += p.netSalary;
+      byDeptMap[deptKey].net += toNumber(p.netSalary);
     }
 
     const byDepartment = Object.values(byDeptMap)
@@ -507,11 +513,11 @@ export const getPayrollReport = async (req: AuthRequest, res: Response) => {
         employeeId: p.employee.employeeId,
         name: `${p.employee.firstName} ${p.employee.lastName}`.trim(),
         department: p.employee.departmentId ? deptMap[p.employee.departmentId] || '—' : '—',
-        baseSalary: p.baseSalary,
-        allowances: p.allowances,
-        deductions: p.deductions,
-        tax: p.tax,
-        netSalary: p.netSalary,
+        baseSalary: toNumber(p.baseSalary),
+        allowances: toNumber(p.allowances),
+        deductions: toNumber(p.deductions),
+        tax: toNumber(p.tax),
+        netSalary: toNumber(p.netSalary),
         status: p.status,
       }))
       .sort((a, b) => b.netSalary - a.netSalary);
@@ -533,13 +539,13 @@ export const getPayrollReport = async (req: AuthRequest, res: Response) => {
       by: ['year', 'month'],
       where: {
         OR: months.map((m) => ({ year: m.year, month: m.month })),
-        ...(req.companyId ? { employee: companyFilter } : {}),
+        ...employeeCompanyWhere(req),
       },
       _sum: { netSalary: true, baseSalary: true, allowances: true },
     });
     const trendMap: Record<string, number> = {};
     for (const t of trendData) {
-      trendMap[`${t.year}-${t.month}`] = t._sum.netSalary || 0;
+      trendMap[`${t.year}-${t.month}`] = toNumber(t._sum.netSalary);
     }
     const trend = months.map((m, i) => ({
       label: monthLabel(m.year, m.month),
@@ -569,5 +575,156 @@ export const getPayrollReport = async (req: AuthRequest, res: Response) => {
     });
   } catch (error: any) {
     res.status(500).json({ message: error?.message || 'Failed to build payroll report' });
+  }
+};
+
+// ---------------------------------------------------------------------------
+// India statutory exports (P4). HR-only filing aids:
+//  - /statutory  — monthly PF/ESI/PT/TDS register (with UAN/PF/ESI/PAN numbers
+//    from KYC, which the filings require)
+//  - /form16     — financial-year per-employee salary + TDS summary (Form 16
+//    Part B working data; the signed form itself comes from TRACES)
+// ---------------------------------------------------------------------------
+
+const getKycNumbers = (kycDetails: unknown) => {
+  const kyc = decryptJson<Record<string, any>>(kycDetails) || {};
+  return {
+    pan: kyc.panNumber || '',
+    uan: kyc.uanNumber || '',
+    pfNumber: kyc.pfNumber || '',
+    esiNumber: kyc.esiNumber || '',
+  };
+};
+
+export const getStatutoryReport = async (req: AuthRequest, res: Response) => {
+  try {
+    const today = new Date();
+    const month = parseInt(String(req.query.month ?? today.getMonth() + 1));
+    const year = parseInt(String(req.query.year ?? today.getFullYear()));
+    if (!month || !year) return res.status(400).json({ message: 'month and year are required' });
+
+    const payrolls = await prisma.payroll.findMany({
+      where: { month, year, ...employeeCompanyWhere(req) },
+      include: {
+        employee: {
+          select: { firstName: true, lastName: true, employeeId: true, kycDetails: true },
+        },
+      },
+      orderBy: { employeeId: 'asc' },
+    });
+
+    const rows = payrolls.map((p) => {
+      const ids = getKycNumbers(p.employee.kycDetails);
+      const gross = toNumber(p.baseSalary) + toNumber(p.allowances);
+      return {
+        employee: `${p.employee.firstName} ${p.employee.lastName}`,
+        employeeId: p.employee.employeeId,
+        pan: ids.pan,
+        uan: ids.uan,
+        pfNumber: ids.pfNumber,
+        esiNumber: ids.esiNumber,
+        gross: round(gross, 2),
+        pf: toNumber(p.pf),
+        esi: toNumber(p.esi),
+        pt: toNumber(p.pt),
+        tds: toNumber(p.tds),
+        netPay: toNumber(p.netSalary),
+        status: p.status,
+      };
+    });
+
+    const totals = rows.reduce(
+      (acc, r) => ({
+        gross: acc.gross + r.gross,
+        pf: acc.pf + r.pf,
+        esi: acc.esi + r.esi,
+        pt: acc.pt + r.pt,
+        tds: acc.tds + r.tds,
+      }),
+      { gross: 0, pf: 0, esi: 0, pt: 0, tds: 0 },
+    );
+
+    if (String(req.query.format) === 'csv') {
+      return sendCsv(
+        res,
+        `statutory-register-${year}-${String(month).padStart(2, '0')}.csv`,
+        ['Employee', 'Employee ID', 'PAN', 'UAN', 'PF number', 'ESI number', 'Gross', 'PF', 'ESI', 'PT', 'TDS', 'Net pay', 'Status'],
+        rows.map((r) => [r.employee, r.employeeId, r.pan, r.uan, r.pfNumber, r.esiNumber, r.gross, r.pf, r.esi, r.pt, r.tds, r.netPay, r.status]),
+      );
+    }
+    res.json({ month, year, rows, totals: { gross: round(totals.gross, 2), pf: round(totals.pf, 2), esi: round(totals.esi, 2), pt: round(totals.pt, 2), tds: round(totals.tds, 2) } });
+  } catch (error: any) {
+    res.status(500).json({ message: error?.message || 'Failed to build statutory report' });
+  }
+};
+
+export const getForm16Report = async (req: AuthRequest, res: Response) => {
+  try {
+    // fy=2025 means FY 2025-26: April 2025 – March 2026.
+    const now = new Date();
+    const defaultFy = now.getMonth() + 1 >= 4 ? now.getFullYear() : now.getFullYear() - 1;
+    const fy = parseInt(String(req.query.fy ?? defaultFy));
+    if (!fy || fy < 2000 || fy > 2100) return res.status(400).json({ message: 'Invalid financial year' });
+
+    const payrolls = await prisma.payroll.findMany({
+      where: {
+        OR: [
+          { year: fy, month: { gte: 4 } },
+          { year: fy + 1, month: { lte: 3 } },
+        ],
+        ...employeeCompanyWhere(req),
+      },
+      include: {
+        employee: {
+          select: { id: true, firstName: true, lastName: true, employeeId: true, kycDetails: true },
+        },
+      },
+    });
+
+    const byEmployee = new Map<string, any>();
+    for (const p of payrolls) {
+      const key = p.employee.id;
+      if (!byEmployee.has(key)) {
+        const ids = getKycNumbers(p.employee.kycDetails);
+        byEmployee.set(key, {
+          employee: `${p.employee.firstName} ${p.employee.lastName}`,
+          employeeId: p.employee.employeeId,
+          pan: ids.pan,
+          months: 0,
+          grossPaid: 0,
+          pf: 0,
+          pt: 0,
+          tdsDeducted: 0,
+        });
+      }
+      const row = byEmployee.get(key);
+      row.months += 1;
+      row.grossPaid += toNumber(p.baseSalary) + toNumber(p.allowances);
+      row.pf += toNumber(p.pf);
+      row.pt += toNumber(p.pt);
+      row.tdsDeducted += toNumber(p.tds);
+    }
+
+    const rows = [...byEmployee.values()]
+      .map((r) => ({
+        ...r,
+        grossPaid: round(r.grossPaid, 2),
+        pf: round(r.pf, 2),
+        pt: round(r.pt, 2),
+        tdsDeducted: round(r.tdsDeducted, 2),
+      }))
+      .sort((a, b) => a.employee.localeCompare(b.employee));
+
+    if (String(req.query.format) === 'csv') {
+      return sendCsv(
+        res,
+        `form16-data-FY${fy}-${(fy + 1) % 100}.csv`,
+        ['Employee', 'Employee ID', 'PAN', 'Months paid', 'Gross salary paid', 'PF (employee)', 'Professional tax', 'TDS deducted'],
+        rows.map((r) => [r.employee, r.employeeId, r.pan, r.months, r.grossPaid, r.pf, r.pt, r.tdsDeducted]),
+      );
+    }
+    res.json({ financialYear: `${fy}-${(fy + 1) % 100}`, rows });
+  } catch (error: any) {
+    res.status(500).json({ message: error?.message || 'Failed to build Form 16 data' });
   }
 };

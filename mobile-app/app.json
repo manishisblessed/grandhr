@@ -24,12 +24,7 @@
       "infoPlist": {
         "CFBundleAllowMixedLocalizations": true,
         "ITSAppUsesNonExemptEncryption": false,
-        "UIBackgroundModes": [],
-        "NSCameraUsageDescription": "GrandHR does not use the camera.",
-        "NSMicrophoneUsageDescription": "GrandHR does not use the microphone.",
-        "NSLocationWhenInUseUsageDescription": "GrandHR does not use location services.",
-        "NSPhotoLibraryUsageDescription": "GrandHR does not access your photo library.",
-        "NSContactsUsageDescription": "GrandHR does not access your contacts."
+        "UIBackgroundModes": []
       },
       "config": {
         "usesNonExemptEncryption": false

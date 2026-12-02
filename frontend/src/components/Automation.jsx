@@ -1,5 +1,15 @@
 import React, { useState, useEffect } from 'react';
+import { toast } from 'sonner';
 import { api } from '../utils/api';
+
+/** Non-blocking confirm: an action toast instead of window.confirm. */
+const confirmToast = (message, onConfirm) => {
+  toast(message, {
+    action: { label: 'Confirm', onClick: onConfirm },
+    cancel: { label: 'Cancel' },
+    duration: 8000,
+  });
+};
 
 const Automation = () => {
   const [jobs, setJobs] = useState([]);
@@ -23,7 +33,7 @@ const Automation = () => {
       setJobs(response.data.jobs || []);
     } catch (error) {
       console.error('Error loading jobs:', error);
-      alert('Failed to load automation jobs');
+      toast.error('Failed to load automation jobs');
     } finally {
       setLoading(false);
     }
@@ -41,24 +51,28 @@ const Automation = () => {
         config: {},
       });
       loadJobs();
-      alert('Automation job created successfully!');
+      toast.success('Automation job created');
     } catch (error) {
       console.error('Error creating job:', error);
-      alert(error.response?.data?.message || 'Failed to create automation job');
+      toast.error(error.response?.data?.message || 'Failed to create automation job');
     }
   };
 
-  const handleRunJob = async (jobId) => {
-    if (!confirm('Are you sure you want to run this job now?')) return;
-
-    try {
-      const response = await api.post(`/automation/${jobId}/run`);
-      alert(`Job executed successfully!\n\n${JSON.stringify(response.data.result, null, 2)}`);
-      loadJobs();
-    } catch (error) {
-      console.error('Error running job:', error);
-      alert(error.response?.data?.message || 'Failed to run job');
-    }
+  const handleRunJob = (jobId) => {
+    confirmToast('Run this job now?', async () => {
+      try {
+        const response = await api.post(`/automation/${jobId}/run`);
+        const r = response.data?.result;
+        const summary = r && typeof r === 'object'
+          ? Object.entries(r).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')
+          : '';
+        toast.success(summary ? `Job executed — ${summary}` : 'Job executed successfully');
+        loadJobs();
+      } catch (error) {
+        console.error('Error running job:', error);
+        toast.error(error.response?.data?.message || 'Failed to run job');
+      }
+    });
   };
 
   const handleToggleJob = async (jobId, currentStatus) => {
@@ -69,21 +83,21 @@ const Automation = () => {
       loadJobs();
     } catch (error) {
       console.error('Error toggling job:', error);
-      alert('Failed to update job');
+      toast.error('Failed to update job');
     }
   };
 
-  const handleDeleteJob = async (jobId) => {
-    if (!confirm('Are you sure you want to delete this automation job?')) return;
-
-    try {
-      await api.delete(`/automation/${jobId}`);
-      loadJobs();
-      alert('Job deleted successfully');
-    } catch (error) {
-      console.error('Error deleting job:', error);
-      alert('Failed to delete job');
-    }
+  const handleDeleteJob = (jobId) => {
+    confirmToast('Delete this automation job?', async () => {
+      try {
+        await api.delete(`/automation/${jobId}`);
+        loadJobs();
+        toast.success('Job deleted');
+      } catch (error) {
+        console.error('Error deleting job:', error);
+        toast.error('Failed to delete job');
+      }
+    });
   };
 
   const formatNextRun = (dateString) => {

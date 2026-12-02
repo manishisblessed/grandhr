@@ -30,6 +30,7 @@ const EXEMPT_PREFIXES = [
   '/auth',
   '/company',
   '/pricing',
+  '/payments',
   '/super-admin',
   '/notifications',
   '/push',
@@ -68,23 +69,29 @@ async function isCompanyLapsed(companyId: string): Promise<boolean> {
   return lapsed;
 }
 
+// Grace period after the paid period / trial ends before mutations are
+// blocked — payment hiccups shouldn't lock a tenant out the same morning.
+export const GRACE_PERIOD_MS = 7 * 24 * 60 * 60 * 1000;
+
 export function evaluateLapsed(sub: {
   status: string;
   trialEndDate: Date | null;
   endDate: Date | null;
 } | null): boolean {
-  // No subscription on record → fail open (legacy / manually onboarded tenant).
-  if (!sub) return false;
+  // No subscription on record → treat as lapsed (fail CLOSED). Every company
+  // gets a trial subscription at registration, and `backfill-subscriptions.ts`
+  // must be run on existing tenants BEFORE this gate ships.
+  if (!sub) return true;
 
   const now = Date.now();
 
   switch (sub.status) {
     case 'ACTIVE':
-      // Active but past the paid period end → lapsed.
-      return !!sub.endDate && sub.endDate.getTime() < now;
+      // Active but past the paid period end (+grace) → lapsed.
+      return !!sub.endDate && sub.endDate.getTime() + GRACE_PERIOD_MS < now;
     case 'TRIAL':
-      // Trial is valid until trialEndDate; missing date is treated as valid.
-      return !!sub.trialEndDate && sub.trialEndDate.getTime() < now;
+      // Trial is valid until trialEndDate (+grace); missing date = valid.
+      return !!sub.trialEndDate && sub.trialEndDate.getTime() + GRACE_PERIOD_MS < now;
     case 'SUSPENDED':
     case 'CANCELLED':
     case 'INACTIVE':

@@ -37,85 +37,22 @@ import {
   consumeMfaChallenge,
 } from '../services/mfa.service';
 
-const registerSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
-  firstName: z.string().min(1),
-  lastName: z.string().min(1),
-  employeeId: z.string().optional(),
-});
-
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
 });
 
-export const register = async (req: Request, res: Response) => {
-  try {
-    const data = registerSchema.parse(req.body);
-    const { email, password, firstName, lastName, employeeId } = data;
-
-    const strength = validatePasswordStrength(password);
-    if (!strength.ok) {
-      return res.status(400).json({ message: strength.message });
-    }
-    if (await isPasswordBreached(password)) {
-      return res.status(400).json({
-        message: 'This password has appeared in a known data breach. Please choose a different one.',
-      });
-    }
-
-    const existingUser = await prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
-    if (existingUser) {
-      return res.status(400).json({ message: 'User already exists' });
-    }
-
-    const hashedPassword = await bcrypt.hash(password, 12);
-    const empId = employeeId || `EMP${Date.now()}`;
-
-    const user = await prisma.user.create({
-      data: {
-        email: email.trim().toLowerCase(),
-        password: hashedPassword,
-        role: 'EMPLOYEE',
-        employee: {
-          create: {
-            employeeId: empId,
-            firstName,
-            lastName,
-          },
-        },
-      },
-      include: { employee: true },
-    });
-
-    const { accessToken, refreshToken } = await issueTokensForLogin({
-      id: user.id,
-      role: user.role,
-      tokenVersion: user.tokenVersion,
-      companyId: user.employee?.companyId || undefined,
-    });
-    setAuthCookies(res, accessToken, refreshToken);
-
-    res.status(201).json({
-      message: 'User registered successfully',
-      // token retained for mobile/API (Bearer) clients; web uses the cookie.
-      token: accessToken,
-      accessToken,
-      refreshToken,
-      user: {
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        employee: user.employee,
-      },
-    });
-  } catch (error: any) {
-    if (error instanceof z.ZodError) {
-      return res.status(400).json({ message: 'Validation error', errors: error.errors });
-    }
-    res.status(500).json({ message: 'Registration failed' });
-  }
+/**
+ * Public employee self-registration is permanently closed: it created users
+ * with no company, which multi-tenant scoping must reject. Employees are
+ * created by their HR team; new companies sign up via /api/company/register.
+ */
+export const register = async (_req: Request, res: Response) => {
+  res.status(410).json({
+    message:
+      'Self-registration is disabled. Ask your HR team for an invite, or register your company instead.',
+    redirect: '/company/register',
+  });
 };
 
 export const login = async (req: Request, res: Response) => {
@@ -150,6 +87,12 @@ export const login = async (req: Request, res: Response) => {
     });
 
     if (!user) {
+      // Burn a bcrypt comparison so "no such account" takes as long as
+      // "wrong password" — otherwise response timing reveals which emails
+      // have accounts.
+      await bcrypt
+        .compare(password, '$2a$12$XpCruzDVrbSIAqOo0HeEWuW9hGSZ7JrBgPcVm9dXKWfpvHHYSCjy2')
+        .catch(() => {});
       await recordFailedLogin(email);
       recordSecurityEvent(req, 'LOGIN_FAILURE', { changes: { email, reason: 'no_user' } });
       return res.status(401).json({ message: 'Invalid credentials' });
@@ -565,14 +508,20 @@ export const forgotPassword = async (req: Request, res: Response) => {
   }
 };
 
-const resetPasswordSchema = z.object({
-  token: z.string().min(1),
-  newPassword: z.string().min(8, 'Password must be at least 8 characters'),
-});
+const resetPasswordSchema = z
+  .object({
+    token: z.string().min(1),
+    newPassword: z.string().min(8, 'Password must be at least 8 characters').optional(),
+    // Older mobile builds send `password`; accept both names.
+    password: z.string().min(8, 'Password must be at least 8 characters').optional(),
+  })
+  .refine((d) => d.newPassword || d.password, { message: 'New password is required' });
 
 export const resetPassword = async (req: Request, res: Response) => {
   try {
-    const { token, newPassword } = resetPasswordSchema.parse(req.body);
+    const parsed = resetPasswordSchema.parse(req.body);
+    const token = parsed.token;
+    const newPassword = (parsed.newPassword || parsed.password)!;
 
     // Enforce the unified password policy before burning the token.
     const strength = validatePasswordStrength(newPassword);
@@ -624,6 +573,163 @@ export const resetPassword = async (req: Request, res: Response) => {
     );
 
     res.json({ message: 'Password has been reset successfully. You can now log in with your new password.' });
+  } catch (error: any) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ message: error.errors[0]?.message || 'Validation error' });
+    }
+    res.status(500).json({ message: 'Something went wrong. Please try again later.' });
+  }
+};
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required'),
+  newPassword: z.string().min(8, 'Password must be at least 8 characters'),
+});
+
+/**
+ * PUT /api/auth/change-password (authenticated)
+ * Re-authenticates with the current password, then rotates it. All existing
+ * sessions are revoked so a stolen session can't survive a password change.
+ */
+export const changePassword = async (req: AuthRequest, res: Response) => {
+  try {
+    const { currentPassword, newPassword } = changePasswordSchema.parse(req.body);
+    const userId = req.userId!;
+
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      return res.status(404).json({ message: 'Account not found.' });
+    }
+
+    const valid = await bcrypt.compare(currentPassword, user.password);
+    if (!valid) {
+      recordSecurityEvent(req, 'PASSWORD_CHANGE_FAILED', { userId });
+      return res.status(400).json({ message: 'Current password is incorrect.' });
+    }
+
+    const strength = validatePasswordStrength(newPassword);
+    if (!strength.ok) {
+      return res.status(400).json({ message: strength.message });
+    }
+    if (await isPasswordBreached(newPassword)) {
+      return res.status(400).json({
+        message: 'This password has appeared in a known data breach. Please choose a different one.',
+      });
+    }
+    if (newPassword === currentPassword) {
+      return res.status(400).json({ message: 'New password must be different from the current one.' });
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 12);
+    await prisma.user.update({
+      where: { id: userId },
+      // Invalidate every outstanding session: the user must sign in again
+      // everywhere with the new password.
+      data: { password: hashedPassword, tokenVersion: { increment: 1 } },
+    });
+
+    recordSecurityEvent(req, 'PASSWORD_CHANGED', { userId });
+
+    const userName = user.email.split('@')[0];
+    sendRenderedEmail(
+      user.email,
+      renderPasswordChangedEmail({
+        userName,
+        supportEmail: 'support@grandhr.in',
+        supportPhone: '+91-9090702705',
+      }),
+    ).catch(() => {});
+
+    clearAuthCookies(res);
+    res.json({ message: 'Password changed successfully. Please sign in again.' });
+  } catch (error: any) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ message: error.errors[0]?.message || 'Validation error' });
+    }
+    res.status(500).json({ message: 'Something went wrong. Please try again later.' });
+  }
+};
+
+const deleteAccountSchema = z.object({
+  currentPassword: z.string().min(1, 'Password is required'),
+});
+
+/**
+ * POST /api/auth/delete-account (authenticated)
+ * Self-service account deletion, required by the Google Play and App Store
+ * policies. Re-authenticates with the password, then deactivates the account,
+ * revokes every session, and anonymises the login identity. Employment records
+ * are retained in deactivated form (statutory retention); a full GDPR erasure
+ * is available to HR via /api/gdpr.
+ */
+export const deleteAccount = async (req: AuthRequest, res: Response) => {
+  try {
+    const { currentPassword } = deleteAccountSchema.parse(req.body);
+    const userId = req.userId!;
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { employee: { select: { id: true } } },
+    });
+    if (!user) {
+      return res.status(404).json({ message: 'Account not found.' });
+    }
+
+    const valid = await bcrypt.compare(currentPassword, user.password);
+    if (!valid) {
+      recordSecurityEvent(req, 'ACCOUNT_DELETE_FAILED', { userId });
+      return res.status(400).json({ message: 'Password is incorrect.' });
+    }
+
+    // The last admin of a company must transfer ownership first, or the
+    // tenant would be left with no one able to manage it.
+    if (user.role === 'COMPANY_ADMIN' && user.companyId) {
+      const otherAdmins = await prisma.user.count({
+        where: {
+          companyId: user.companyId,
+          role: 'COMPANY_ADMIN',
+          isActive: true,
+          id: { not: userId },
+        },
+      });
+      if (otherAdmins === 0) {
+        return res.status(400).json({
+          message:
+            'You are the only admin of your company. Make someone else an admin (or contact support to close the company) before deleting your account.',
+        });
+      }
+    }
+
+    const anonymisedEmail = `deleted+${userId}@deleted.grandhr.in`;
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          isActive: false,
+          // Free the unique email for a future re-registration and remove the
+          // login identity.
+          email: anonymisedEmail,
+          tokenVersion: { increment: 1 },
+          mfaEnabled: false,
+          mfaSecret: null,
+          mfaRecoveryCodes: undefined as any,
+        },
+      });
+      if (user.employee) {
+        await tx.employee.update({
+          where: { id: user.employee.id },
+          data: { isActive: false, exitDate: new Date(), exitReason: 'Account deleted by user' },
+        });
+      }
+    });
+
+    recordSecurityEvent(req, 'ACCOUNT_DELETED', { userId });
+
+    clearAuthCookies(res);
+    res.json({
+      message:
+        'Your account has been deleted. Employment records your company must retain by law are kept in deactivated form.',
+    });
   } catch (error: any) {
     if (error instanceof z.ZodError) {
       return res.status(400).json({ message: error.errors[0]?.message || 'Validation error' });

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { toast } from 'sonner';
 import { api } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -27,7 +28,7 @@ const Support = () => {
       setTickets(response.data.tickets || []);
     } catch (error) {
       console.error('Error loading tickets:', error);
-      alert('Failed to load support tickets');
+      toast.error('Failed to load support tickets');
     } finally {
       setLoading(false);
     }
@@ -45,16 +46,16 @@ const Support = () => {
         priority: 'MEDIUM',
       });
       loadTickets();
-      alert('Support ticket created successfully!');
+      toast.success('Support ticket created');
     } catch (error) {
       console.error('Error creating ticket:', error);
-      alert(error.response?.data?.message || 'Failed to create ticket');
+      toast.error(error.response?.data?.message || 'Failed to create ticket');
     }
   };
 
   const handleReply = async (ticketId) => {
     if (!replyMessage.trim()) {
-      alert('Please enter a reply message');
+      toast.error('Please enter a reply message');
       return;
     }
 
@@ -71,7 +72,7 @@ const Support = () => {
       }
     } catch (error) {
       console.error('Error replying to ticket:', error);
-      alert('Failed to add reply');
+      toast.error('Failed to add reply');
     }
   };
 
@@ -88,7 +89,7 @@ const Support = () => {
       }
     } catch (error) {
       console.error('Error updating ticket:', error);
-      alert('Failed to update ticket');
+      toast.error('Failed to update ticket');
     }
   };
 

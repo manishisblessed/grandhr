@@ -1,4 +1,4 @@
-import prisma from '../lib/prisma';
+import prisma, { toNumber } from '../lib/prisma';
 
 /**
  * Chatbot Service - Multiple specialized chatbots for different purposes
@@ -150,7 +150,7 @@ export class ChatbotService {
         });
 
         if (recentPayroll) {
-          const grossSalary = recentPayroll.baseSalary + (recentPayroll.allowances || 0);
+          const grossSalary = toNumber(recentPayroll.baseSalary) + toNumber(recentPayroll.allowances);
           const monthName = new Date(recentPayroll.year, recentPayroll.month - 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
           
           return {

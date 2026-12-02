@@ -49,7 +49,7 @@ Use the output as `JWT_SECRET`. Don’t use a simple word or your name.
 
 **Example:**
 ```env
-JWT_SECRET="k9Xm2pL7qR4vN1wY8zA3bC6dE0fG5hJ2"
+JWT_SECRET="<paste-output-of-openssl-rand-base64-32>"
 ```
 
 ---
@@ -90,7 +90,7 @@ PORT=5000
 
 **Example:**
 ```env
-CORS_ORIGIN=http://13.53.159.43:3000
+CORS_ORIGIN=http://YOUR_EC2_PUBLIC_IP:3000
 ```
 
 ---
@@ -125,3 +125,51 @@ NODE_ENV=production
 - [ ] `CORS_ORIGIN` is the exact URL of your frontend (e.g. `http://<EC2-IP>:3000`).
 
 After editing, restart the backend (`npm start` or PM2).
+
+---
+
+## 7. Razorpay (billing — P2)
+
+**Source:** Razorpay Dashboard → Settings → API Keys, and Settings → Webhooks.
+
+```env
+RAZORPAY_KEY_ID=rzp_live_xxxxxxxx
+RAZORPAY_KEY_SECRET=<key secret shown once at key creation>
+RAZORPAY_WEBHOOK_SECRET=<secret you set when creating the webhook>
+# Optional: inbox for the public contact form (defaults to EMAIL_FROM/SMTP user)
+SUPPORT_EMAIL=support@grandhr.in
+```
+
+**Webhook setup (Razorpay Dashboard → Webhooks → Add):**
+- URL: `https://api.grandhr.in/api/payments/webhook`
+- Active events: `payment.captured`, `order.paid`, `payment.failed`
+- Secret: the same value as `RAZORPAY_WEBHOOK_SECRET`
+
+Without `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET` the checkout endpoints return
+503 and the rest of the app works normally (trials/manual subscriptions).
+
+---
+
+## 8. WhatsApp notifications (optional — P4)
+
+**Source:** Meta for Developers → your app → WhatsApp → API Setup
+(developers.facebook.com → create a Business-type app, add the WhatsApp product).
+
+```env
+# Permanent access token (create a System User in Meta Business Settings,
+# assign the WhatsApp app, generate a token with whatsapp_business_messaging).
+WHATSAPP_ACCESS_TOKEN=<system-user access token>
+# "Phone number ID" shown on WhatsApp → API Setup (NOT the phone number itself)
+WHATSAPP_PHONE_NUMBER_ID=<numeric id>
+```
+
+Both must be set for the channel to turn on; otherwise WhatsApp sending is
+skipped silently and in-app + email notifications work as before.
+
+**Caveats:**
+- Free-form text messages only reach a user inside the 24-hour customer-service
+  window (i.e. after they have messaged your WhatsApp number). For cold
+  notifications you need pre-approved template messages — not implemented yet.
+- Employees must have a phone number on their profile (10-digit Indian numbers
+  are auto-prefixed with +91).
+- Get employee consent before messaging their personal WhatsApp.

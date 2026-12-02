@@ -40,6 +40,10 @@ export default function LoginScreen({ navigation }: Props) {
   const handleLogin = async () => {
     if (!validate()) return;
     const result = await signIn(email.trim(), password);
+    if (result.mfaRequired && result.mfaToken) {
+      navigation.navigate('MfaCode', { mfaToken: result.mfaToken });
+      return;
+    }
     if (result.error) {
       Alert.alert('Login Failed', result.error);
     }

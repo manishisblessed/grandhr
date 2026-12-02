@@ -70,10 +70,10 @@ const Features = () => {
   ];
 
   const stats = [
-    { value: '99.9%', label: 'Uptime SLA' },
     { value: '50+', label: 'HR Features' },
     { value: '10+', label: 'Document Types' },
-    { value: '24/7', label: 'Support' },
+    { value: '4', label: 'Statutory Reports (PF/ESI/PT/TDS)' },
+    { value: '2', label: 'Apps — Web & Mobile' },
   ];
 
   return (

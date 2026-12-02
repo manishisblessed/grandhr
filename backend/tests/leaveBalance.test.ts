@@ -57,4 +57,16 @@ describe('computeLeaveBalance', () => {
     expect(r.carryForward).toBe(0);
     expect(r.balance).toBe(12);
   });
+
+  it('never carries a negative prior-year balance forward as debt', () => {
+    const r = computeLeaveBalance({
+      accrualRate: 1,
+      monthsElapsed: 3,
+      used: 0,
+      carryForwardEnabled: true,
+      previousBalance: -4,
+    });
+    expect(r.carryForward).toBe(0);
+    expect(r.balance).toBe(3);
+  });
 });

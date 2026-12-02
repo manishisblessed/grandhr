@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import prisma from '../lib/prisma';
+import { ownsCompany } from '../utils/scope';
 import { decryptJson } from '../utils/encryption';
 import { recordSecurityEvent } from '../services/audit.service';
 
@@ -87,7 +88,7 @@ export const exportEmployeeData = async (req: AuthRequest, res: Response) => {
     const { employeeId } = req.params;
     const employee = await prisma.employee.findUnique({ where: { id: employeeId } });
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
-    if (req.companyId && employee.companyId && employee.companyId !== req.companyId) {
+    if (!ownsCompany(req, employee.companyId)) {
       return res.status(403).json({ message: 'Access denied' });
     }
 
@@ -129,7 +130,7 @@ export const eraseEmployeeData = async (req: AuthRequest, res: Response) => {
       include: { user: true },
     });
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
-    if (req.companyId && employee.companyId && employee.companyId !== req.companyId) {
+    if (!ownsCompany(req, employee.companyId)) {
       return res.status(403).json({ message: 'Access denied' });
     }
 

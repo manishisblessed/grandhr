@@ -16,18 +16,20 @@ export const activityLogger = async (
     return next();
   }
 
-  // Get user info if authenticated
-  const authReq = req as AuthRequest;
-  const userId = authReq.userId;
-  const companyId = authReq.companyId;
+  // This middleware is mounted app-wide, BEFORE the route-level authenticate
+  // middleware runs — so req.userId is always undefined here. Defer reading it
+  // to response time, when authenticate has populated the request.
+  res.on('finish', () => {
+    const authReq = req as AuthRequest;
+    const userId = authReq.userId;
+    if (!userId) return;
+    const companyId = authReq.companyId;
 
-  // Extract action from request
-  const action = getActionFromRequest(req);
-  const entityType = getEntityTypeFromPath(req.path);
-  const entityId = req.params.id || req.body?.id || req.query?.id || null;
+    const action = getActionFromRequest(req);
+    const entityType = getEntityTypeFromPath(req.path);
+    const entityId = req.params?.id || req.body?.id || req.query?.id || null;
 
-  // Log activity asynchronously (don't block request)
-  if (userId) {
+    // Log asynchronously; never block or fail the request.
     setImmediate(async () => {
       try {
         await prisma.activityLog.create({
@@ -43,6 +45,7 @@ export const activityLogger = async (
               path: req.path,
               query: req.query,
               body: sanitizeBody(req.body),
+              statusCode: res.statusCode,
             },
             ipAddress: req.ip || req.socket.remoteAddress || null,
             userAgent: req.get('user-agent') || null,
@@ -50,11 +53,11 @@ export const activityLogger = async (
           },
         });
       } catch (error) {
-        // Don't fail request if logging fails
+        // Don't fail anything if logging fails
         console.error('Activity log error:', error);
       }
     });
-  }
+  });
 
   next();
 };

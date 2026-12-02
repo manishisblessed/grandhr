@@ -12,11 +12,25 @@ concurrency:
 
 jobs:
   backend:
-    name: Backend (typecheck + build)
+    name: Backend (typecheck + build + tests)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -35,8 +49,34 @@ jobs:
       - name: Type-check
         run: npx tsc --noEmit
 
+      - name: Guard — single PrismaClient
+        # Each extra client opens its own connection pool and exhausts the
+        # Neon/Supabase pooler. Only the singleton and short-lived seed
+        # scripts may instantiate one.
+        run: |
+          MATCHES=$(grep -rn "new PrismaClient(" src --include="*.ts" | grep -v "src/lib/prisma.ts" | grep -v "src/scripts/" || true)
+          if [ -n "$MATCHES" ]; then
+            echo "$MATCHES"
+            echo "::error::Import the singleton from src/lib/prisma instead of instantiating PrismaClient."
+            exit 1
+          fi
+
       - name: Build
         run: npm run build
+
+      - name: Apply migrations to test database
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/test
+          DIRECT_URL: postgresql://test:test@localhost:5432/test
+        run: npx prisma migrate deploy
+
+      - name: Run tests (unit + tenant-isolation integration)
+        env:
+          RUN_INTEGRATION: '1'
+          # UTC host: any server-local day-bucketing regression shifts IST
+          # dates by 5.5h and fails the timezone tests.
+          TZ: UTC
+        run: npm test
 
   frontend:
     name: Frontend (build)
@@ -69,3 +109,24 @@ jobs:
           name: frontend-dist
           path: frontend/dist
           retention-days: 7
+
+  mobile:
+    name: Mobile (typecheck)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: mobile-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npx tsc --noEmit

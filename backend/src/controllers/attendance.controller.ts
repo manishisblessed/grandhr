@@ -2,8 +2,20 @@ import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
-import { employeeCompanyWhere } from '../utils/scope';
+import { employeeCompanyWhere, ownsCompany } from '../utils/scope';
+import { clampLimit } from '../utils/pagination';
 import { AttendanceService } from '../modules/attendance/services/attendance.service';
+import { DEFAULT_TIMEZONE, dateOnlyKeyInTz, dayWindowInTz } from '../utils/time';
+
+/** Timezone of the calling HR user's company (falls back to the default). */
+async function requestTimezone(req: AuthRequest): Promise<string> {
+  if (!req.companyId) return DEFAULT_TIMEZONE;
+  const company = await prisma.company.findUnique({
+    where: { id: req.companyId },
+    select: { timezone: true },
+  });
+  return company?.timezone || DEFAULT_TIMEZONE;
+}
 
 const calculateHours = (clockIn: Date, clockOut: Date, breakDuration: number = 0): number => {
   const diffMs = clockOut.getTime() - clockIn.getTime();
@@ -75,7 +87,7 @@ export const getMyAttendance = async (req: AuthRequest, res: Response) => {
     const userId = req.userId!;
     const { startDate, endDate, page = '1', limit = '30' } = req.query;
     const pageNum = parseInt(page as string);
-    const limitNum = parseInt(limit as string);
+    const limitNum = clampLimit(limit);
     const skip = (pageNum - 1) * limitNum;
 
     const user = await prisma.user.findUnique({
@@ -127,7 +139,7 @@ export const getAttendance = async (req: AuthRequest, res: Response) => {
     const { employeeId } = req.params;
     const { startDate, endDate, page = '1', limit = '30' } = req.query;
     const pageNum = parseInt(page as string);
-    const limitNum = parseInt(limit as string);
+    const limitNum = clampLimit(limit);
     const skip = (pageNum - 1) * limitNum;
 
     // Constrain to the target employee AND the caller's company, so one company
@@ -178,13 +190,15 @@ export const getAttendance = async (req: AuthRequest, res: Response) => {
 export const getAttendanceByDate = async (req: AuthRequest, res: Response) => {
   try {
     const { date } = req.params;
-    const targetDate = new Date(date);
-    targetDate.setHours(0, 0, 0, 0);
+    // Match the whole company-local day, so rows keyed at local midnight and
+    // legacy rows keyed at server-local midnight are both found.
+    const tz = await requestTimezone(req);
+    const window = dayWindowInTz(dateOnlyKeyInTz(date, tz), tz);
 
-    const where: any = { date: targetDate };
-    if (req.companyId) {
-      where.employee = { companyId: req.companyId };
-    }
+    const where: any = {
+      date: { gte: window.start, lt: window.end },
+      ...employeeCompanyWhere(req),
+    };
 
     const attendances = await prisma.attendance.findMany({
       where,
@@ -225,53 +239,67 @@ export const markAttendance = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'employeeId and date are required' });
     }
 
-    const target = new Date(date);
-    target.setHours(0, 0, 0, 0);
-
-    const employee = await prisma.employee.findUnique({ where: { id: employeeId } });
+    const employee = await prisma.employee.findUnique({
+      where: { id: employeeId },
+      include: { company: { select: { timezone: true } } },
+    });
     if (!employee) {
       return res.status(404).json({ message: 'Employee not found' });
     }
 
-    if (req.companyId && employee.companyId !== req.companyId) {
-      return res.status(403).json({ message: 'Access denied' });
+    if (!ownsCompany(req, employee.companyId)) {
+      return res.status(404).json({ message: 'Employee not found' });
     }
+
+    const tz = employee.company?.timezone || DEFAULT_TIMEZONE;
+    const target = dateOnlyKeyInTz(date, tz);
+    const window = dayWindowInTz(target, tz);
 
     let totalHours: number | undefined;
     if (clockIn && clockOut) {
       totalHours = calculateHours(new Date(clockIn), new Date(clockOut), Number(breakDuration) || 0);
     }
 
-    const attendance = await prisma.attendance.upsert({
-      where: { employeeId_date: { employeeId, date: target } },
-      create: {
-        employeeId,
-        date: target,
-        status: status || 'PRESENT',
-        clockIn: clockIn ? new Date(clockIn) : undefined,
-        clockOut: clockOut ? new Date(clockOut) : undefined,
-        breakDuration: Number(breakDuration) || 0,
-        totalHours,
-        notes,
-        approvedBy: req.userId,
-        approvedAt: new Date(),
+    const common = {
+      clockIn: clockIn ? new Date(clockIn) : undefined,
+      clockOut: clockOut ? new Date(clockOut) : undefined,
+      totalHours,
+      notes,
+      approvedBy: req.userId,
+      approvedAt: new Date(),
+    };
+    const employeeInclude = {
+      employee: {
+        select: { id: true, firstName: true, lastName: true, employeeId: true },
       },
-      update: {
-        status: status || undefined,
-        clockIn: clockIn ? new Date(clockIn) : undefined,
-        clockOut: clockOut ? new Date(clockOut) : undefined,
-        breakDuration: breakDuration !== undefined ? Number(breakDuration) : undefined,
-        totalHours,
-        notes,
-        approvedBy: req.userId,
-        approvedAt: new Date(),
-      },
-      include: {
-        employee: {
-          select: { id: true, firstName: true, lastName: true, employeeId: true },
-        },
-      },
+    };
+
+    // Window lookup instead of an exact-key upsert, so a legacy row keyed at
+    // server-local midnight is updated rather than duplicated.
+    const existing = await prisma.attendance.findFirst({
+      where: { employeeId, date: { gte: window.start, lt: window.end } },
     });
+
+    const attendance = existing
+      ? await prisma.attendance.update({
+          where: { id: existing.id },
+          data: {
+            ...common,
+            status: status || undefined,
+            breakDuration: breakDuration !== undefined ? Number(breakDuration) : undefined,
+          },
+          include: employeeInclude,
+        })
+      : await prisma.attendance.create({
+          data: {
+            ...common,
+            employeeId,
+            date: target,
+            status: status || 'PRESENT',
+            breakDuration: Number(breakDuration) || 0,
+          },
+          include: employeeInclude,
+        });
 
     res.json({ message: 'Attendance saved', attendance });
   } catch (error: any) {
@@ -406,6 +434,202 @@ export const updateAttendance = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'Validation error', errors: error.errors });
     }
     res.status(500).json({ message: error.message || 'Failed to update attendance' });
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Attendance regularization (P4): an employee asks to fix a missed/incorrect
+// punch; HR approves, which applies the corrected times to the attendance row
+// (creating it when the day had none).
+// ---------------------------------------------------------------------------
+
+const regularizationSchema = z.object({
+  date: z.string().refine((s) => !Number.isNaN(Date.parse(s)), 'Invalid date'),
+  clockIn: z.string().refine((s) => !Number.isNaN(Date.parse(s)), 'Invalid clock-in').optional(),
+  clockOut: z.string().refine((s) => !Number.isNaN(Date.parse(s)), 'Invalid clock-out').optional(),
+  reason: z.string().trim().min(3).max(500),
+});
+
+export const requestRegularization = async (req: AuthRequest, res: Response) => {
+  try {
+    const data = regularizationSchema.parse(req.body);
+    const user = await prisma.user.findUnique({
+      where: { id: req.userId! },
+      include: { employee: true },
+    });
+    const employee = user?.employee;
+    if (!employee) return res.status(404).json({ message: 'Employee profile not found' });
+
+    const tz = await requestTimezone(req);
+    const dateKey = dateOnlyKeyInTz(data.date, tz);
+    if (dateKey.getTime() > Date.now()) {
+      return res.status(400).json({ message: 'Cannot regularize a future date' });
+    }
+    const clockIn = data.clockIn ? new Date(data.clockIn) : undefined;
+    const clockOut = data.clockOut ? new Date(data.clockOut) : undefined;
+    if (!clockIn && !clockOut) {
+      return res.status(400).json({ message: 'Provide a corrected clock-in and/or clock-out time' });
+    }
+    if (clockIn && clockOut && clockOut <= clockIn) {
+      return res.status(400).json({ message: 'Clock-out must be after clock-in' });
+    }
+
+    const pending = await prisma.attendanceRegularization.findFirst({
+      where: { employeeId: employee.id, date: dateKey, status: 'PENDING' },
+    });
+    if (pending) {
+      return res.status(400).json({ message: 'A regularization request for this date is already pending' });
+    }
+
+    const regularization = await prisma.attendanceRegularization.create({
+      data: { employeeId: employee.id, date: dateKey, clockIn, clockOut, reason: data.reason },
+    });
+
+    // Link to the existing attendance row (the FK lives on Attendance).
+    const attendance = await prisma.attendance.findUnique({
+      where: { employeeId_date: { employeeId: employee.id, date: dateKey } },
+    });
+    if (attendance && !attendance.regularizationId) {
+      await prisma.attendance.update({
+        where: { id: attendance.id },
+        data: { regularizationId: regularization.id },
+      });
+    }
+
+    res.status(201).json({ message: 'Regularization request submitted', regularization });
+  } catch (error: any) {
+    if (error instanceof z.ZodError) return res.status(400).json({ message: error.errors[0]?.message || 'Invalid input' });
+    res.status(500).json({ message: 'Failed to submit regularization request' });
+  }
+};
+
+export const getMyRegularizations = async (req: AuthRequest, res: Response) => {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: req.userId! },
+      include: { employee: { select: { id: true } } },
+    });
+    if (!user?.employee) return res.status(404).json({ message: 'Employee profile not found' });
+    const requests = await prisma.attendanceRegularization.findMany({
+      where: { employeeId: user.employee.id },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+    res.json({ requests });
+  } catch {
+    res.status(500).json({ message: 'Failed to load regularization requests' });
+  }
+};
+
+export const listRegularizations = async (req: AuthRequest, res: Response) => {
+  try {
+    const { status = 'PENDING' } = req.query;
+    const requests = await prisma.attendanceRegularization.findMany({
+      where: {
+        ...(status && status !== 'ALL' ? { status: String(status) } : {}),
+        ...employeeCompanyWhere(req),
+      },
+      include: {
+        attendance: { select: { id: true, status: true, clockIn: true, clockOut: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+    // Attach employee names (regularization has no direct employee relation).
+    const employeeIds = [...new Set(requests.map((r) => r.employeeId))];
+    const employees = employeeIds.length
+      ? await prisma.employee.findMany({
+          where: { id: { in: employeeIds }, ...(req.companyId ? { companyId: req.companyId } : {}) },
+          select: { id: true, firstName: true, lastName: true, employeeId: true },
+        })
+      : [];
+    const byId = new Map(employees.map((e) => [e.id, e]));
+    res.json({
+      requests: requests.map((r) => ({ ...r, employee: byId.get(r.employeeId) || null })),
+    });
+  } catch {
+    res.status(500).json({ message: 'Failed to load regularization requests' });
+  }
+};
+
+export const processRegularizationRequest = async (req: AuthRequest, res: Response) => {
+  try {
+    const { action, rejectedReason } = z.object({
+      action: z.enum(['APPROVE', 'REJECT']),
+      rejectedReason: z.string().trim().max(500).optional(),
+    }).parse(req.body);
+
+    const regularization = await prisma.attendanceRegularization.findFirst({
+      where: { id: req.params.id },
+    });
+    if (!regularization) return res.status(404).json({ message: 'Regularization request not found' });
+    // Tenant check via the owning employee.
+    const employee = await prisma.employee.findFirst({
+      where: { id: regularization.employeeId, ...(req.companyId ? { companyId: req.companyId } : {}) },
+    });
+    if (!employee) return res.status(404).json({ message: 'Regularization request not found' });
+    if (regularization.status !== 'PENDING') {
+      return res.status(400).json({ message: `Request is already ${regularization.status.toLowerCase()}` });
+    }
+
+    if (action === 'REJECT') {
+      const updated = await prisma.attendanceRegularization.update({
+        where: { id: regularization.id },
+        data: { status: 'REJECTED', rejectedReason: rejectedReason || null, approvedBy: req.userId || null },
+      });
+      return res.json({ message: 'Regularization rejected', regularization: updated });
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const updated = await tx.attendanceRegularization.update({
+        where: { id: regularization.id },
+        data: { status: 'APPROVED', approvedBy: req.userId || null, approvedAt: new Date() },
+      });
+
+      const existing = await tx.attendance.findUnique({
+        where: { employeeId_date: { employeeId: regularization.employeeId, date: regularization.date } },
+      });
+      const clockIn = regularization.clockIn || existing?.clockIn || null;
+      const clockOut = regularization.clockOut || existing?.clockOut || null;
+      const totalHours = clockIn && clockOut ? calculateHours(clockIn, clockOut, existing?.breakDuration || 0) : undefined;
+
+      if (existing) {
+        await tx.attendance.update({
+          where: { id: existing.id },
+          data: {
+            clockIn,
+            clockOut,
+            ...(totalHours !== undefined ? { totalHours } : {}),
+            status: 'PRESENT',
+            regularizationId: regularization.id,
+            approvedBy: req.userId || null,
+            approvedAt: new Date(),
+            notes: existing.notes ? `${existing.notes}\nRegularized: ${regularization.reason}` : `Regularized: ${regularization.reason}`,
+          },
+        });
+      } else {
+        await tx.attendance.create({
+          data: {
+            employeeId: regularization.employeeId,
+            date: regularization.date,
+            clockIn,
+            clockOut,
+            ...(totalHours !== undefined ? { totalHours } : {}),
+            status: 'PRESENT',
+            regularizationId: regularization.id,
+            approvedBy: req.userId || null,
+            approvedAt: new Date(),
+            notes: `Regularized: ${regularization.reason}`,
+          },
+        });
+      }
+      return updated;
+    });
+
+    res.json({ message: 'Regularization approved — attendance updated', regularization: result });
+  } catch (error: any) {
+    if (error instanceof z.ZodError) return res.status(400).json({ message: error.errors[0]?.message || 'Invalid input' });
+    res.status(500).json({ message: 'Failed to process regularization request' });
   }
 };
 

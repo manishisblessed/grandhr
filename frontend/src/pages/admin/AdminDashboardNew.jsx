@@ -37,6 +37,7 @@ import { Skeleton } from '../../components/ui/skeleton';
 import { Avatar, AvatarFallback } from '../../components/ui/avatar';
 import { dashboardApi } from '../../api/dashboard';
 import { employeesApi } from '../../api/employees';
+import { QueryError } from '../../components/shared/QueryError';
 import { useAuth } from '../../contexts/AuthContext';
 import { getInitials, formatDate } from '../../lib/utils';
 
@@ -56,12 +57,21 @@ export default function AdminDashboardNew() {
   const { user } = useAuth();
   const firstName = user?.employee?.firstName || 'there';
 
-  const { data: dashResponse } = useQuery({
+  const {
+    data: dashResponse,
+    isError: dashError,
+    refetch: refetchDash,
+  } = useQuery({
     queryKey: ['dashboard', 'stats'],
     queryFn: dashboardApi.stats,
   });
   const stats = dashResponse?.stats || dashResponse || {};
-  const { data: employeesData, isLoading: empLoading } = useQuery({
+  const {
+    data: employeesData,
+    isLoading: empLoading,
+    isError: empError,
+    refetch: refetchEmployees,
+  } = useQuery({
     queryKey: ['employees', 'list', { page: 1, limit: 6 }],
     queryFn: () => employeesApi.list({ page: 1, limit: 6 }),
   });
@@ -85,6 +95,15 @@ export default function AdminDashboardNew() {
 
   return (
     <div className="space-y-8">
+      {(dashError || empError) && (
+        <QueryError
+          message="Some dashboard data failed to load — the numbers below may be incomplete."
+          onRetry={() => {
+            if (dashError) refetchDash();
+            if (empError) refetchEmployees();
+          }}
+        />
+      )}
       {/* Hero */}
       <motion.div
         initial={{ opacity: 0, y: 12 }}

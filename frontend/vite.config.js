@@ -17,16 +17,24 @@ const vendorGroups = {
     'file-selector', 'prop-types',
   ],
   'motion-vendor': ['framer-motion', 'motion-dom', 'motion-utils'],
+  // NOTE: shared utilities (fflate, zustand, tiny-invariant, @babel/runtime,
+  // raf, performance-now) must NOT live in a heavy group: jspdf also imports
+  // fflate and eager app deps import @babel/runtime, which made the entry
+  // chunk statically depend on pdf-vendor → three-vendor (~1.5MB preloaded on
+  // the landing page). They fall through to tiny per-package chunks instead.
   'three-vendor': [
     'three', 'three-stdlib', 'three-mesh-bvh', 'meshline', 'maath', 'troika-*', 'webgl-sdf-generator',
-    '@react-three/*', '@react-spring/*', '@monogrid/*', 'detect-gpu', 'detect-node-es',
+    '@react-three/*', '@react-spring/*', '@monogrid/*', 'detect-gpu',
     'camera-controls', 'stats-gl', 'stats.js', 'hls.js', '@mediapipe/*', 'suspend-react',
-    'tunnel-rat', 'zustand', '@use-gesture/*', 'react-use-measure', 'its-fine', 'fflate',
-    'bidi-js', 'potpack', 'tiny-invariant', 'react-composer',
+    'tunnel-rat', '@use-gesture/*', 'react-use-measure', 'its-fine',
+    'bidi-js', 'potpack', 'react-composer',
   ],
   'radix-vendor': [
     '@radix-ui/*', '@floating-ui/*', 'aria-hidden', 'react-remove-scroll', 'react-remove-scroll-bar',
     'react-style-singleton', 'use-callback-ref', 'use-sidecar', 'get-nonce',
+    // dep of use-sidecar/react-remove-scroll; keeping it in three-vendor made
+    // the eager radix graph statically pull the whole three.js chunk.
+    'detect-node-es',
   ],
   'icons-vendor': ['lucide-react'],
   'query-vendor': ['@tanstack/*'],
@@ -36,8 +44,8 @@ const vendorGroups = {
   ],
   'pdf-vendor': [
     'html2canvas', 'jspdf', 'jspdf-autotable', '@react-pdf/*', 'pdfkit', 'fontkit', 'restructure',
-    'tiny-inflate', 'unicode-*', 'png-js', 'canvg', 'rgbcolor', 'stackblur-canvas', 'raf',
-    'performance-now', '@babel/runtime', 'svg-pathdata',
+    'tiny-inflate', 'unicode-*', 'png-js', 'canvg', 'rgbcolor', 'stackblur-canvas',
+    'svg-pathdata',
   ],
   'docx-vendor': ['mammoth', 'jszip', 'pako'],
   'form-vendor': ['react-hook-form', '@hookform/*'],
@@ -68,9 +76,21 @@ const matchPattern = (pkgPath, pattern) => {
 };
 
 const resolveVendorChunk = (id) => {
-  if (!id.includes('node_modules')) return undefined;
-  // Normalise Windows backslashes and pick out the topmost package name.
-  const norm = id.replace(/\\/g, '/');
+  // Normalise Windows backslashes; strip virtual-module markers (\0) and query
+  // suffixes (?commonjs-proxy) so a package's proxy modules land in the SAME
+  // chunk as the package itself. A fiber?commonjs-proxy left unassigned gets
+  // colocated by Rollup into an eager chunk that then statically imports
+  // three-vendor — which preloaded ~800KB of three.js on the landing page.
+  const norm = id.replace(/^\0/, '').replace(/\\/g, '/').split('?')[0];
+  if (!norm.includes('node_modules')) {
+    // Pure Vite/Rollup helper modules (preload helper, commonjs helpers…) get
+    // their own tiny chunk instead of being colocated into a heavy vendor one.
+    if (id.startsWith('\0') || id.includes('commonjsHelpers') || id.includes('vite/preload-helper')) {
+      return 'helpers';
+    }
+    return undefined;
+  }
+  // Pick out the topmost package name.
   const match = norm.match(/node_modules\/(@[^/]+\/[^/]+|[^/]+)/);
   if (!match) return undefined;
   const pkgPath = match[1];

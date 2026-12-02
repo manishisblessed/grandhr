@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 
 import { formatDate, formatCurrency, formatCurrencyPdf, addCompanyLetterheadPdf } from '../utils/pdfUtils';
 import { companyLetterheadHtml } from '../utils/letterheadHtml';
@@ -818,7 +819,7 @@ const OfferLetter = () => {
               <h2 className="section-title mb-4">Preview</h2>
               <div 
                 className="preview-content bg-white p-6 rounded-lg border-2 border-gray-200 max-h-[calc(100vh-200px)] overflow-y-auto"
-                dangerouslySetInnerHTML={{ __html: previewContent }}
+                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(previewContent || '') }}
               />
               <div className="border-t border-gray-200 pt-4 mt-4 space-y-3">
                 <p className="text-sm font-semibold text-gray-700">Email offer letter to candidate (from noreply@grandhr.in)</p>

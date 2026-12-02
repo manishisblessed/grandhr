@@ -132,8 +132,7 @@ export const getProfile = async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.userId!;
 
-    const { PrismaClient } = await import('@prisma/client');
-    const prisma = new PrismaClient();
+    const { default: prisma } = await import('../../../lib/prisma');
 
     const user = await prisma.user.findUnique({
       where: { id: userId },

@@ -31,7 +31,6 @@ const companyRegisterSchema = z.object({
     password: z.string().min(8, 'Password must be at least 8 characters'),
     firstName: z.string().min(1, 'First name is required'),
     lastName: z.string().min(1, 'Last name is required'),
-    role: z.enum(['COMPANY_ADMIN', 'HR', 'MANAGER', 'EMPLOYEE']).optional(),
   }),
 });
 
@@ -114,7 +113,9 @@ export const registerCompany = async (req: Request, res: Response) => {
         data: {
           email: adminData.email,
           password: hashedPassword,
-          role: adminData.role || 'COMPANY_ADMIN',
+          // The founding user of a company is always its admin; the role is
+          // never taken from the request body.
+          role: 'COMPANY_ADMIN',
           companyId: company.id,
           employee: {
             create: {
@@ -132,15 +133,42 @@ export const registerCompany = async (req: Request, res: Response) => {
         },
       });
 
+      // Default policies MUST carry an accrualRate: the balance engine accrues
+      // monthly (balance = monthsElapsed × accrualRate + carryForward − used),
+      // so a policy without one yields a 0 balance and every application is
+      // rejected. No .catch() here — if policy creation fails, the whole
+      // registration must roll back rather than create a company whose leave
+      // module silently doesn't work.
       const now = new Date();
       await tx.leavePolicy.createMany({
         data: [
-          { companyId: company.id, name: 'Casual Leave', leaveType: 'CASUAL_LEAVE', maxDays: 12, carryForward: false, effectiveFrom: now },
-          { companyId: company.id, name: 'Sick Leave', leaveType: 'SICK_LEAVE', maxDays: 12, carryForward: false, effectiveFrom: now },
-          { companyId: company.id, name: 'Earned Leave', leaveType: 'EARNED_LEAVE', maxDays: 15, carryForward: true, maxCarryForward: 5, effectiveFrom: now },
+          { companyId: company.id, name: 'Casual Leave', leaveType: 'CASUAL_LEAVE', maxDays: 12, accrualRate: 1.0, carryForward: false, effectiveFrom: now },
+          { companyId: company.id, name: 'Sick Leave', leaveType: 'SICK_LEAVE', maxDays: 12, accrualRate: 1.0, carryForward: false, effectiveFrom: now },
+          { companyId: company.id, name: 'Earned Leave', leaveType: 'EARNED_LEAVE', maxDays: 15, accrualRate: 1.25, carryForward: true, maxCarryForward: 5, effectiveFrom: now },
           { companyId: company.id, name: 'Loss of Pay', leaveType: 'LOP', maxDays: 365, carryForward: false, requiresApproval: true, effectiveFrom: now },
         ],
-      }).catch(() => {});
+      });
+
+      // 14-day trial. The subscription gate fails closed, so a company
+      // without a subscription row cannot mutate anything — every new tenant
+      // must start with one. STARTER must be seeded (seed-pricing.ts);
+      // registration fails loudly rather than creating a bricked tenant.
+      const starterPlan = await tx.plan.findUnique({ where: { type: 'STARTER' } });
+      if (!starterPlan) {
+        throw new Error('No STARTER plan configured — run the pricing seed before accepting registrations');
+      }
+      await tx.subscription.create({
+        data: {
+          companyId: company.id,
+          planId: starterPlan.id,
+          status: 'TRIAL',
+          trialEndDate: new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000),
+          employeeCount: 1,
+          basePrice: 0,
+          subtotal: 0,
+          total: 0,
+        },
+      });
 
       return { company, user };
     });

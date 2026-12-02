@@ -2,12 +2,18 @@ import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
-import { employeeCompanyWhere } from '../utils/scope';
+import { employeeCompanyWhere, findEmployeeInScope, ownsCompany } from '../utils/scope';
+import { clampLimit } from '../utils/pagination';
 
 const uploadDocumentSchema = z.object({
   name: z.string().min(1),
   type: z.string(),
-  fileUrl: z.string().url(),
+  // Only web URLs: a javascript:/data: "fileUrl" would execute when rendered
+  // as a download link in the apps.
+  fileUrl: z
+    .string()
+    .url()
+    .refine((u) => /^https?:\/\//i.test(u), { message: 'fileUrl must be an http(s) URL' }),
   employeeId: z.string().optional(),
 });
 
@@ -42,6 +48,13 @@ export const uploadDocument = async (req: AuthRequest, res: Response) => {
 
         if (!user || user.employee?.id !== employeeId) {
           return res.status(403).json({ message: 'Access denied' });
+        }
+      } else {
+        // HR-level staff may only attach documents to their own company's
+        // employees.
+        const target = await findEmployeeInScope(req, employeeId);
+        if (!target) {
+          return res.status(404).json({ message: 'Employee not found' });
         }
       }
     }
@@ -82,7 +95,7 @@ export const getDocuments = async (req: AuthRequest, res: Response) => {
   try {
     const { employeeId, type, page = '1', limit = '10' } = req.query;
     const pageNum = parseInt(page as string);
-    const limitNum = parseInt(limit as string);
+    const limitNum = clampLimit(limit);
     const skip = (pageNum - 1) * limitNum;
 
     // Scope to the caller's company so HR can't read another tenant's documents.
@@ -160,6 +173,11 @@ export const deleteDocument = async (req: AuthRequest, res: Response) => {
     });
 
     if (!document) {
+      return res.status(404).json({ message: 'Document not found' });
+    }
+
+    // The document must belong to the caller's tenant.
+    if (!ownsCompany(req, document.employee?.companyId)) {
       return res.status(404).json({ message: 'Document not found' });
     }
 

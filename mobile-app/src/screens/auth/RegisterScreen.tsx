@@ -75,8 +75,12 @@ export default function RegisterScreen({ navigation }: Props) {
         employeeId: form.employeeId.trim() || undefined,
         role: 'EMPLOYEE',
       });
-      const { user, token } = res.data;
-      await signInWithSession(user, token);
+      const { user, token, refreshToken } = res.data as {
+        user: typeof res.data.user;
+        token: string;
+        refreshToken?: string;
+      };
+      await signInWithSession(user, token, refreshToken);
     } catch (error: any) {
       Alert.alert(
         'Registration Failed',

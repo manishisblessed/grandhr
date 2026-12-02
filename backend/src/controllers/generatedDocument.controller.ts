@@ -4,7 +4,11 @@ import { DocumentStorageService } from '../services/documentStorage.service';
 import { sendDocumentEmail } from '../utils/email.util';
 import { htmlToPdfBuffer } from '../services/pdf.service';
 import prisma from '../lib/prisma';
+import { clampLimit } from '../utils/pagination';
+import { findEmployeeInScope } from '../utils/scope';
 import { z } from 'zod';
+
+const HR_LEVEL_ROLES = ['SUPER_ADMIN', 'COMPANY_ADMIN', 'HR'];
 
 // Resolve the caller's own employee id (if they are an employee) so they can
 // view documents HR generated for them.
@@ -35,6 +39,22 @@ export const saveDocument = async (req: AuthRequest, res: Response) => {
     const userId = req.userId!;
     const companyId = req.companyId;
     const data = saveDocumentSchema.parse(req.body);
+
+    // Only HR-level staff may address a document to another employee, and the
+    // addressee must be in the caller's own company (an employee forging an
+    // offer/termination letter for someone else must be impossible).
+    if (data.employeeId) {
+      const ownEmployeeId = await viewerEmployeeId(userId);
+      if (data.employeeId !== ownEmployeeId) {
+        if (!HR_LEVEL_ROLES.includes(req.userRole || '')) {
+          return res.status(403).json({ message: 'Only HR can generate documents for other employees' });
+        }
+        const target = await findEmployeeInScope(req, data.employeeId);
+        if (!target) {
+          return res.status(404).json({ message: 'Employee not found' });
+        }
+      }
+    }
 
     const document = await DocumentStorageService.saveDocument({
       userId,
@@ -79,7 +99,7 @@ export const getMyDocuments = async (req: AuthRequest, res: Response) => {
       companyId: req.companyId,
       viewerEmployeeId: await viewerEmployeeId(userId),
       page: page ? parseInt(page as string) : undefined,
-      limit: limit ? parseInt(limit as string) : undefined,
+      limit: limit ? clampLimit(limit, 20, 100) : undefined,
     });
 
     res.json(result);

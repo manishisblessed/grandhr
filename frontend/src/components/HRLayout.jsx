@@ -10,8 +10,12 @@ const Sidebar = ({ isOpen, setIsOpen }) => {
   const hrCompany = JSON.parse(localStorage.getItem('hr_company') || 'null');
   const canManageEmployees = hrUser?.role && hrUser?.role !== 'EMPLOYEE';
 
-  const handleLogout = () => {
-    localStorage.removeItem('hr_token');
+  const handleLogout = async () => {
+    // Revoke the server session (HttpOnly cookies) before clearing local state.
+    try {
+      const { default: api } = await import('../api/client');
+      await api.post('/auth/logout').catch(() => {});
+    } catch { /* ignore */ }
     localStorage.removeItem('hr_user');
     localStorage.removeItem('hr_company');
     navigate('/hr/login');

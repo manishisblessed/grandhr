@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../..
 import { Button } from '../../components/ui/button';
 import { Badge } from '../../components/ui/badge';
 import { Skeleton } from '../../components/ui/skeleton';
+import { QueryError } from '../../components/shared/QueryError';
 import {
   Dialog,
   DialogContent,
@@ -43,7 +44,7 @@ export default function EmployeeSalary() {
   const [year, setYear] = useState(new Date().getFullYear());
   const [active, setActive] = useState(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['my-payrolls'],
     queryFn: payrollApi.myPayrolls,
   });
@@ -103,7 +104,9 @@ export default function EmployeeSalary() {
           <CardDescription>One card per month — only generated months are clickable.</CardDescription>
         </CardHeader>
         <CardContent>
-          {isLoading ? (
+          {isError ? (
+            <QueryError message="Couldn't load your payslips." onRetry={refetch} />
+          ) : isLoading ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
               {Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-28 rounded-xl" />)}
             </div>

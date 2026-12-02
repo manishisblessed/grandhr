@@ -4,11 +4,19 @@ import { User } from '../types';
 interface LoginResponse {
   user: User;
   token: string;
+  refreshToken?: string;
+  /** Present (with mfaToken) when the account has TOTP enabled. */
+  mfaRequired?: boolean;
+  mfaToken?: string;
 }
 
 export const AuthService = {
   login: (email: string, password: string) =>
     api.post<LoginResponse>('/auth/login', { email, password }),
+
+  /** Second step of an MFA login: exchange the challenge + TOTP code for a session. */
+  verifyMfaLogin: (mfaToken: string, code: string) =>
+    api.post<LoginResponse>('/auth/mfa/verify-login', { mfaToken, code }),
 
   register: (data: {
     email: string;
@@ -27,7 +35,7 @@ export const AuthService = {
     api.post('/auth/forgot-password', { email }),
 
   resetPassword: (token: string, password: string) =>
-    api.post('/auth/reset-password', { token, password }),
+    api.post('/auth/reset-password', { token, newPassword: password }),
 
   changePassword: (currentPassword: string, newPassword: string) =>
     api.put('/auth/change-password', { currentPassword, newPassword }),

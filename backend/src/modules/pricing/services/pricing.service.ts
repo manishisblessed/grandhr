@@ -4,9 +4,8 @@
  * Handles all pricing calculations and plan management
  */
 
-import { PrismaClient } from '@prisma/client';
+import prisma, { toNumber } from '../../../lib/prisma';
 
-const prisma = new PrismaClient();
 
 export interface PricingCalculationInput {
   planId: string;
@@ -62,9 +61,10 @@ export class PricingService {
       throw new Error('Plan not found');
     }
 
-    // Check for custom pricing override (Enterprise)
-    let pricePerEmployee = plan.pricePerEmployee;
-    let setupFee = plan.setupFee;
+    // Check for custom pricing override (Enterprise). Money columns are
+    // Prisma Decimals; all arithmetic here is done on plain numbers.
+    let pricePerEmployee = toNumber(plan.pricePerEmployee);
+    let setupFee = toNumber(plan.setupFee);
 
     if (companyId && plan.type === 'ENTERPRISE') {
       const customPricing = await prisma.customPlanPricing.findUnique({
@@ -77,9 +77,9 @@ export class PricingService {
       });
 
       if (customPricing && customPricing.isActive) {
-        pricePerEmployee = customPricing.customPrice;
+        pricePerEmployee = toNumber(customPricing.customPrice);
         if (customPricing.customSetupFee !== null) {
-          setupFee = customPricing.customSetupFee;
+          setupFee = toNumber(customPricing.customSetupFee);
         }
       }
     }
@@ -108,18 +108,19 @@ export class PricingService {
     let addOnsTotal = 0;
     const addOnsBreakdown = addOns.map((addOn) => {
       const quantity = addOnQuantities[addOn.id] || 1;
-      let addOnPrice = addOn.price;
+      const unitPrice = toNumber(addOn.price);
+      let addOnPrice = unitPrice;
 
       // For usage-based add-ons, multiply by quantity
       if (addOn.priceType === 'PER_UNIT' && quantity > 1) {
-        addOnPrice = addOn.price * quantity;
+        addOnPrice = unitPrice * quantity;
       }
 
       addOnsTotal += addOnPrice;
 
       return {
         name: addOn.name,
-        price: addOn.price,
+        price: unitPrice,
         quantity: addOn.priceType === 'PER_UNIT' ? quantity : undefined,
         total: addOnPrice,
       };

@@ -1,5 +1,7 @@
-import React, { useState, useMemo, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import api from '../api/client';
+import { useAuth } from '../contexts/AuthContext';
 
 const CURRENCIES = [
   { code: 'INR', symbol: '\u20b9', name: 'Indian Rupee', rate: 1, locale: 'en-IN' },
@@ -73,14 +75,50 @@ const PLANS = [
   },
 ];
 
-const YEARLY_DISCOUNT = 0.20;
+// Must match the server's yearly discount (PricingService: 10% on recurring).
+const YEARLY_DISCOUNT = 0.10;
 
 const Pricing = () => {
+  const navigate = useNavigate();
+  const { isAuthenticated, isCompanyAdmin } = useAuth();
   const [billingPeriod, setBillingPeriod] = useState('MONTHLY');
   const [selectedPlan, setSelectedPlan] = useState('professional');
   const [employeeCount, setEmployeeCount] = useState(25);
   const [currency, setCurrency] = useState(CURRENCIES[0]);
   const [showCurrencyMenu, setShowCurrencyMenu] = useState(false);
+  const [serverPlans, setServerPlans] = useState(null);
+  const [payStatus, setPayStatus] = useState({ state: 'idle', message: '' });
+
+  // Live prices come from the backend; the static list is only a fallback
+  // skeleton (icons, taglines, feature copy) if the API is unreachable.
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get('/pricing/plans')
+      .then((res) => {
+        const list = res?.data?.data || res?.data?.plans || res?.data;
+        if (!cancelled && Array.isArray(list) && list.length) setServerPlans(list);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  const plans = useMemo(() => {
+    if (!serverPlans) return PLANS;
+    return PLANS.map((p) => {
+      const server = serverPlans.find((s) => s.type === p.type);
+      if (!server) return p;
+      return {
+        ...p,
+        serverId: server.id,
+        basePrice: server.pricePerEmployee,
+        setupFee: server.setupFee ?? 0,
+        minEmployees: server.minEmployees,
+        maxEmployees: server.maxEmployees,
+        isPopular: server.isPopular ?? p.isPopular,
+      };
+    });
+  }, [serverPlans]);
 
   const convertPrice = useCallback((inrAmount) => {
     const converted = inrAmount * currency.rate;
@@ -98,7 +136,7 @@ const Pricing = () => {
   }, [currency]);
 
   const summary = useMemo(() => {
-    const plan = PLANS.find(p => p.id === selectedPlan);
+    const plan = plans.find(p => p.id === selectedPlan);
     if (!plan) return null;
 
     const perEmployee = convertPrice(plan.basePrice);
@@ -119,45 +157,89 @@ const Pricing = () => {
       savings: billingPeriod === 'YEARLY' ? savings : 0,
       perEmployeeDisplay: billingPeriod === 'MONTHLY' ? perEmployee : perEmployee * (1 - YEARLY_DISCOUNT),
     };
-  }, [selectedPlan, employeeCount, billingPeriod, convertPrice]);
+  }, [plans, selectedPlan, employeeCount, billingPeriod, convertPrice]);
 
-  const loadRazorpay = () => {
-    if (!summary) return;
-    const amountInPaise = Math.round(summary.monthlyTotal * 100);
-    const options = {
-      key: import.meta.env.VITE_RAZORPAY_KEY_ID || 'rzp_live_XXXXXXXX',
-      amount: amountInPaise,
-      currency: currency.code === 'INR' ? 'INR' : 'USD',
-      name: 'GrandHR',
-      description: `${summary.plan.name} Plan - ${employeeCount} employees (${billingPeriod === 'MONTHLY' ? 'Monthly' : 'Yearly'})`,
-      image: '/logo.svg',
-      handler: function (response) {
-        alert(`Payment successful! Payment ID: ${response.razorpay_payment_id}`);
-      },
-      prefill: {
-        name: '',
-        email: '',
-        contact: '',
-      },
-      theme: {
-        color: '#4f46e5',
-      },
-      modal: {
-        ondismiss: function () {},
-      },
-    };
-
-    if (window.Razorpay) {
-      const rzp = new window.Razorpay(options);
-      rzp.open();
-    } else {
-      const script = document.createElement('script');
-      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-      script.onload = () => {
+  const openCheckout = (options) =>
+    new Promise((resolve) => {
+      const launch = () => {
         const rzp = new window.Razorpay(options);
         rzp.open();
+        resolve(rzp);
+      };
+      if (window.Razorpay) return launch();
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.onload = launch;
+      script.onerror = () => {
+        setPayStatus({ state: 'error', message: 'Could not load the payment window. Please try again.' });
+        resolve(null);
       };
       document.body.appendChild(script);
+    });
+
+  // Real checkout: the server computes the amount from the plan and the
+  // company's employee count, creates a Razorpay order, and verifies the
+  // payment signature before activating the subscription.
+  const startCheckout = async () => {
+    if (!summary) return;
+    if (!isAuthenticated) {
+      navigate('/hr/login');
+      return;
+    }
+    if (!isCompanyAdmin) {
+      setPayStatus({ state: 'error', message: 'Only your company admin account can purchase a plan.' });
+      return;
+    }
+    if (!summary.plan.serverId) {
+      setPayStatus({ state: 'error', message: 'Online payments are not available right now. Please contact support.' });
+      return;
+    }
+
+    setPayStatus({ state: 'creating', message: '' });
+    try {
+      const { data: order } = await api.post('/payments/create-order', {
+        planId: summary.plan.serverId,
+        billingPeriod,
+      });
+
+      await openCheckout({
+        key: order.key,
+        amount: order.amount,
+        currency: order.currency,
+        name: 'GrandHR',
+        description: `${order.planName} plan · ${order.employeeCount} employees (${order.billingPeriod === 'YEARLY' ? 'yearly' : 'monthly'})`,
+        order_id: order.orderId,
+        image: '/logo.svg',
+        theme: { color: '#4f46e5' },
+        handler: async (response) => {
+          try {
+            const { data: verified } = await api.post('/payments/verify', {
+              orderId: response.razorpay_order_id,
+              paymentId: response.razorpay_payment_id,
+              signature: response.razorpay_signature,
+            });
+            setPayStatus({
+              state: verified?.success ? 'paid' : 'error',
+              message: verified?.message || (verified?.success ? 'Payment verified. Your subscription is active.' : 'Payment verification failed.'),
+            });
+          } catch (err) {
+            setPayStatus({
+              state: 'error',
+              message: err?.response?.data?.message || 'Payment verification failed. If money was deducted, contact support with your payment ID.',
+            });
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setPayStatus((s) => (s.state === 'creating' ? { state: 'idle', message: '' } : s));
+          },
+        },
+      });
+    } catch (err) {
+      setPayStatus({
+        state: 'error',
+        message: err?.response?.data?.message || 'Could not start the payment. Please try again.',
+      });
     }
   };
 
@@ -268,7 +350,7 @@ const Pricing = () => {
         <section className="py-12 md:py-20 bg-gradient-to-br from-gray-50 to-white">
           <div className="container mx-auto px-4">
             <div className="grid md:grid-cols-3 gap-6 lg:gap-8 max-w-7xl mx-auto">
-              {PLANS.map((plan) => {
+              {plans.map((plan) => {
                 const isSelected = selectedPlan === plan.id;
                 const perEmp = convertPrice(plan.basePrice);
                 const displayPerEmp = billingPeriod === 'YEARLY' ? perEmp * (1 - YEARLY_DISCOUNT) : perEmp;
@@ -395,12 +477,29 @@ const Pricing = () => {
                   </div>
                 </div>
 
+                {payStatus.state === 'paid' && (
+                  <div className="mb-4 text-sm text-green-800 bg-green-50 border border-green-200 rounded-xl px-4 py-3">
+                    ✓ {payStatus.message}{' '}
+                    <Link to="/hr/dashboard" className="font-semibold underline">Go to dashboard</Link>
+                  </div>
+                )}
+                {payStatus.state === 'error' && (
+                  <div className="mb-4 text-sm text-red-800 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
+                    {payStatus.message}
+                  </div>
+                )}
+                {currency.code !== 'INR' && (
+                  <div className="mb-4 text-xs text-gray-500">
+                    Other currencies are shown for reference only — payment is charged in INR.
+                  </div>
+                )}
                 <div className="flex flex-col sm:flex-row gap-4">
                   <button
-                    onClick={loadRazorpay}
-                    className="flex-1 text-center px-6 py-4 bg-gradient-to-r from-accent-600 to-purple-600 text-white rounded-xl font-bold text-lg hover:from-accent-700 hover:to-purple-700 transition-all shadow-lg hover:shadow-xl transform hover:scale-105"
+                    onClick={startCheckout}
+                    disabled={payStatus.state === 'creating'}
+                    className="flex-1 text-center px-6 py-4 bg-gradient-to-r from-accent-600 to-purple-600 text-white rounded-xl font-bold text-lg hover:from-accent-700 hover:to-purple-700 transition-all shadow-lg hover:shadow-xl transform hover:scale-105 disabled:opacity-60 disabled:cursor-not-allowed disabled:transform-none"
                   >
-                    Pay with Razorpay
+                    {payStatus.state === 'creating' ? 'Opening checkout…' : 'Pay with Razorpay'}
                   </button>
                   <Link
                     to="/hr/company-onboarding"

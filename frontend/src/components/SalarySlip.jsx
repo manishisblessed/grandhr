@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 
 import { formatDate, formatCurrency, formatCurrencyPdf, numberToWords } from '../utils/pdfUtils';
 import { jsPDF } from 'jspdf';
@@ -1087,7 +1088,7 @@ const SalarySlip = () => {
               <h2 className="section-title mb-4">Preview</h2>
               <div 
                 className="preview-content bg-white p-6 rounded-lg border-2 border-gray-200 max-h-[calc(100vh-200px)] overflow-y-auto"
-                dangerouslySetInnerHTML={{ __html: previewContent }}
+                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(previewContent || '') }}
               />
               <div className="border-t border-gray-200 pt-4 mt-4 space-y-3">
                 <p className="text-sm font-semibold text-gray-700">Email salary slip to employee</p>

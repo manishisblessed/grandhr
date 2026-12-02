@@ -1,12 +1,19 @@
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import prisma, { toNumber } from '../../../lib/prisma';
+import { AttendanceService } from '../../attendance/services/attendance.service';
+import {
+  DEFAULT_STATUTORY_CONFIG,
+  computeStatutory,
+  getStatutoryConfig,
+} from '../../../services/statutory.service';
 
 export interface PayrollComponent {
   name: string;
   amount: number;
   type: 'EARNING' | 'DEDUCTION';
 }
+
+/** Round money to 2dp — Float columns drift without it (Decimal lands in P3). */
+const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 export class PayrollService {
   /**
@@ -46,8 +53,10 @@ export class PayrollService {
     const earnings = components.earnings || [];
     const deductions = components.deductions || [];
 
-    // Calculate base salary
-    const baseSalary = employee.salary || salaryStructure?.baseSalary || 0;
+    // Calculate base salary. Money columns are Prisma Decimals — convert to a
+    // plain number BEFORE any arithmetic (`decimal + number` concatenates via
+    // string coercion and silently corrupts the salary).
+    const baseSalary = toNumber(employee.salary ?? salaryStructure?.baseSalary);
     if (!baseSalary) {
       throw new Error('No salary configured for employee (set employee.salary or a salary structure)');
     }
@@ -58,37 +67,45 @@ export class PayrollService {
       baseSalary
     );
 
-    // Get attendance days
-    const attendanceSummary = await prisma.attendanceSummary.findFirst({
-      where: {
-        employeeId,
-        month,
-        year,
-      },
-    });
+    // Refresh and read the month's attendance summary so pro-rating always
+    // reflects the latest punches, HR marks and approved LOP leave.
+    const attendanceSummary = await AttendanceService.getMonthlySummary(
+      employeeId,
+      month,
+      year
+    );
 
-    const workingDays = attendanceSummary?.presentDays || 0;
     const totalDays = attendanceSummary?.totalDays || 0;
 
-    // Calculate pro-rated salary if needed
-    const actualEarnings = this.proRate(totalEarnings, workingDays, totalDays);
+    // Calendar-day basis: payableDays = days in month − unpaid absence
+    // (HR-marked ABSENT + approved LOP). Weekends, holidays, paid leave and
+    // missing-punch days are paid. A summary written before payableDays
+    // existed has payableDays=0 AND unpaidDays=0 — treat it as "not computed"
+    // and pay the full month instead of zeroing the salary.
+    const payableDays = attendanceSummary
+      ? attendanceSummary.payableDays > 0 || attendanceSummary.unpaidDays > 0
+        ? attendanceSummary.payableDays
+        : totalDays
+      : 0;
 
-    // Calculate statutory deductions (Indian compliance)
-    const pf = this.calculatePF(actualEarnings);
-    const esi = this.calculateESI(actualEarnings);
-    const pt = this.calculatePT(actualEarnings);
-    const tds = this.calculateTDS(actualEarnings);
+    // Calculate pro-rated salary if needed
+    const actualEarnings = round2(this.proRate(totalEarnings, payableDays, totalDays));
+
+    // Statutory deductions (India): per-company configurable PF/ESI/PT/TDS.
+    const statutoryConfig = await getStatutoryConfig(employee.companyId);
+    const { pf, esi, pt, tds } = computeStatutory(actualEarnings, statutoryConfig);
 
     // Calculate other deductions
-    const totalDeductions =
+    const totalDeductions = round2(
       deductions.reduce((sum: number, d: any) => sum + (d.amount || 0), 0) +
-      pf +
-      esi +
-      pt +
-      tds;
+        pf +
+        esi +
+        pt +
+        tds
+    );
 
     // Calculate net salary
-    const netSalary = actualEarnings - totalDeductions;
+    const netSalary = round2(actualEarnings - totalDeductions);
 
     // Check if payroll already exists
     const existing = await prisma.payroll.findUnique({
@@ -122,9 +139,9 @@ export class PayrollService {
             tds,
             tax: tds,
             netSalary,
-            attendanceDays: workingDays,
+            attendanceDays: attendanceSummary?.presentDays || 0,
             leaveDays: attendanceSummary?.leaveDays || 0,
-            lopDays: attendanceSummary?.absentDays || 0,
+            lopDays: attendanceSummary?.unpaidDays || 0,
           },
         })
       : await prisma.payroll.create({
@@ -144,9 +161,9 @@ export class PayrollService {
             tds,
             tax: tds,
             netSalary,
-            attendanceDays: workingDays,
+            attendanceDays: attendanceSummary?.presentDays || 0,
             leaveDays: attendanceSummary?.leaveDays || 0,
-            lopDays: attendanceSummary?.absentDays || 0,
+            lopDays: attendanceSummary?.unpaidDays || 0,
             status: 'PENDING',
           },
         });
@@ -165,56 +182,28 @@ export class PayrollService {
     return (totalEarnings * clampedPresent) / totalDays;
   }
 
-  /**
-   * Calculate PF (Provident Fund) - 12% of basic salary
-   */
+  // Legacy static calculators: thin wrappers over the configurable statutory
+  // engine with default settings. Kept because unit tests and older callers
+  // use them; new code should go through services/statutory.service.ts.
+
+  /** PF employee share at default settings (12% of basic, ₹15k ceiling). */
   static calculatePF(grossSalary: number): number {
-    const pfLimit = 15000; // PF limit in India
-    const basicSalary = Math.min(grossSalary * 0.4, pfLimit); // Assuming 40% is basic
-    return basicSalary * 0.12; // 12% of basic
+    return computeStatutory(grossSalary, DEFAULT_STATUTORY_CONFIG).pf;
   }
 
-  /**
-   * Calculate ESI (Employee State Insurance) - 0.75% of gross
-   */
+  /** ESI employee share at default settings (0.75% up to ₹21k gross). */
   static calculateESI(grossSalary: number): number {
-    const esiLimit = 21000; // ESI limit in India
-    if (grossSalary > esiLimit) {
-      return 0;
-    }
-    return grossSalary * 0.0075; // 0.75%
+    return computeStatutory(grossSalary, DEFAULT_STATUTORY_CONFIG).esi;
   }
 
-  /**
-   * Calculate Professional Tax (varies by state)
-   */
+  /** Professional tax at default slabs. */
   static calculatePT(grossSalary: number): number {
-    // Simplified PT calculation (varies by state)
-    if (grossSalary <= 5000) return 0;
-    if (grossSalary <= 10000) return 150;
-    if (grossSalary <= 15000) return 175;
-    return 200;
+    return computeStatutory(grossSalary, DEFAULT_STATUTORY_CONFIG).pt;
   }
 
-  /**
-   * Calculate TDS (Tax Deducted at Source)
-   */
+  /** Monthly TDS at default (old-regime) slabs. */
   static calculateTDS(grossSalary: number): number {
-    // Simplified TDS calculation (should use actual tax slabs)
-    const annualSalary = grossSalary * 12;
-    let tax = 0;
-
-    if (annualSalary <= 250000) {
-      tax = 0;
-    } else if (annualSalary <= 500000) {
-      tax = (annualSalary - 250000) * 0.05;
-    } else if (annualSalary <= 1000000) {
-      tax = 12500 + (annualSalary - 500000) * 0.2;
-    } else {
-      tax = 112500 + (annualSalary - 1000000) * 0.3;
-    }
-
-    return tax / 12; // Monthly TDS
+    return computeStatutory(grossSalary, DEFAULT_STATUTORY_CONFIG).tds;
   }
 
   /**

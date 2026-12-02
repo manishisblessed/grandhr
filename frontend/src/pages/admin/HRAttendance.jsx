@@ -218,6 +218,9 @@ export default function HRAttendance() {
         <KpiCard label="Attendance %" value={`${presentRate}%`} icon={TrendingUp} accent="from-violet-500 to-purple-500" />
       </div>
 
+      {/* Pending punch-fix requests (P4) */}
+      <RegularizationQueue />
+
       {/* Roster */}
       <Card>
         <CardHeader className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pb-4">
@@ -527,5 +530,87 @@ function MarkAttendanceForm({ employee, attendance, defaultStatus, date, onClose
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+/** Pending punch-fix (regularization) requests awaiting HR action. */
+function RegularizationQueue() {
+  const qc = useQueryClient();
+  const { data, isLoading } = useQuery({
+    queryKey: ['attendance', 'regularizations', 'PENDING'],
+    queryFn: () => attendanceApi.regularizations('PENDING'),
+  });
+
+  const act = useMutation({
+    mutationFn: ({ id, action, rejectedReason }) =>
+      attendanceApi.processRegularization(id, action, rejectedReason),
+    onSuccess: (resp) => {
+      toast.success(resp?.message || 'Done');
+      qc.invalidateQueries({ queryKey: ['attendance'] });
+    },
+    onError: (e) => toast.error(e?.response?.data?.message || 'Failed to process request'),
+  });
+
+  const requests = data?.requests || [];
+  if (isLoading || requests.length === 0) return null;
+
+  return (
+    <Card className="border-amber-500/30">
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <AlertTriangle className="size-4 text-amber-500" />
+          Punch-fix requests
+          <Badge variant="warning">{requests.length} pending</Badge>
+        </CardTitle>
+        <CardDescription>Approving applies the corrected times to the day's attendance.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {requests.map((r) => (
+          <div key={r.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-border/50 p-3 text-sm">
+            <Avatar className="size-8 shrink-0">
+              <AvatarFallback className="text-xs">
+                {getInitials(`${r.employee?.firstName || '?'} ${r.employee?.lastName || ''}`)}
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0 flex-1">
+              <p className="font-medium truncate">
+                {r.employee ? `${r.employee.firstName} ${r.employee.lastName}` : 'Unknown'}
+                <span className="text-muted-foreground font-normal">
+                  {' '}· {new Date(r.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                  {r.clockIn ? ` · in ${formatTime(r.clockIn)}` : ''}
+                  {r.clockOut ? ` · out ${formatTime(r.clockOut)}` : ''}
+                </span>
+              </p>
+              <p className="text-xs text-muted-foreground truncate">“{r.reason}”</p>
+            </div>
+            <div className="flex gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-emerald-600"
+                disabled={act.isPending}
+                onClick={() => act.mutate({ id: r.id, action: 'APPROVE' })}
+              >
+                <CheckCircle2 className="size-4 mr-1" /> Approve
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-destructive"
+                disabled={act.isPending}
+                onClick={() =>
+                  toast(`Reject ${r.employee ? r.employee.firstName : 'this'}'s punch-fix request?`, {
+                    action: { label: 'Reject', onClick: () => act.mutate({ id: r.id, action: 'REJECT' }) },
+                    cancel: { label: 'Cancel', onClick: () => {} },
+                  })
+                }
+              >
+                <XCircle className="size-4 mr-1" /> Reject
+              </Button>
+            </div>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
   );
 }

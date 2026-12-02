@@ -4,9 +4,10 @@ import { z } from 'zod';
 import { sendRenderedEmail } from '../utils/email.util';
 import { renderPayslipReadyEmail } from '../utils/email-templates';
 import { createNotificationHelper } from './notification.controller';
-import prisma from '../lib/prisma';
+import prisma, { toNumber } from '../lib/prisma';
+import { companyWhere, employeeCompanyWhere, findEmployeeInScope, ownsCompany } from '../utils/scope';
+import { clampLimit } from '../utils/pagination';
 import { PayrollService } from '../modules/payroll/services/payroll.service';
-import { AttendanceService } from '../modules/attendance/services/attendance.service';
 
 const MONTH_LABELS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -40,7 +41,7 @@ const notifyPayslipReady = async (payrollId: string) => {
     await createNotificationHelper(
       payroll.employee.user.id,
       `Payslip ready · ${label}`,
-      `Your payslip for ${label} is now available. Net pay: ₹${Math.round(payroll.netSalary).toLocaleString('en-IN')}.`,
+      `Your payslip for ${label} is now available. Net pay: ₹${Math.round(toNumber(payroll.netSalary)).toLocaleString('en-IN')}.`,
       'SUCCESS',
       '/employee/salary',
     );
@@ -48,11 +49,11 @@ const notifyPayslipReady = async (payrollId: string) => {
     const rendered = renderPayslipReadyEmail({
       employeeName,
       monthLabel: label,
-      baseSalary: payroll.baseSalary,
-      allowances: payroll.allowances,
-      deductions: payroll.deductions,
-      tax: payroll.tax,
-      netSalary: payroll.netSalary,
+      baseSalary: toNumber(payroll.baseSalary),
+      allowances: toNumber(payroll.allowances),
+      deductions: toNumber(payroll.deductions),
+      tax: toNumber(payroll.tax),
+      netSalary: toNumber(payroll.netSalary),
     });
 
     sendRenderedEmail(payroll.employee.user.email, rendered).catch((err) =>
@@ -78,6 +79,12 @@ export const createPayroll = async (req: AuthRequest, res: Response) => {
   try {
     const data = createPayrollSchema.parse(req.body);
     const { employeeId, month, year, baseSalary, allowances = 0, deductions = 0, tax = 0 } = data;
+
+    // The target employee must belong to the caller's tenant.
+    const employee = await findEmployeeInScope(req, employeeId);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
 
     // Check if payroll already exists
     const existing = await prisma.payroll.findUnique({
@@ -145,7 +152,7 @@ export const generatePayroll = async (req: AuthRequest, res: Response) => {
     const employees = await prisma.employee.findMany({
       where: {
         isActive: true,
-        ...(req.companyId ? { companyId: req.companyId } : {}),
+        ...companyWhere(req),
       },
       select: { id: true },
     });
@@ -155,12 +162,9 @@ export const generatePayroll = async (req: AuthRequest, res: Response) => {
 
     for (const employee of employees) {
       try {
-        // 1) Refresh this employee's monthly attendance summary so payroll
-        //    pro-rating reflects real present/absent/leave days.
-        await AttendanceService.getMonthlySummary(employee.id, Number(month), Number(year));
-
-        // 2) Run the real engine: salary structure (or flat salary) + attendance
-        //    pro-rating + statutory PF/ESI/PT/TDS. Skips locked payrolls.
+        // Run the engine: salary structure (or flat salary) + payable-days
+        // pro-rating + statutory PF/ESI/PT/TDS. It refreshes the attendance
+        // summary itself and skips locked payrolls.
         const payroll = await PayrollService.calculatePayroll(
           employee.id,
           Number(month),
@@ -188,16 +192,14 @@ export const getPayrolls = async (req: AuthRequest, res: Response) => {
   try {
     const { month, year, employeeId, page = '1', limit = '10' } = req.query;
     const pageNum = parseInt(page as string);
-    const limitNum = parseInt(limit as string);
+    const limitNum = clampLimit(limit);
     const skip = (pageNum - 1) * limitNum;
 
     const where: any = {};
     if (month) where.month = parseInt(month as string);
     if (year) where.year = parseInt(year as string);
     if (employeeId) where.employeeId = employeeId;
-    if (req.companyId) {
-      where.employee = { companyId: req.companyId };
-    }
+    Object.assign(where, employeeCompanyWhere(req));
 
     const [payrolls, total] = await Promise.all([
       prisma.payroll.findMany({
@@ -239,7 +241,7 @@ export const getMyPayrolls = async (req: AuthRequest, res: Response) => {
     const userId = req.userId!;
     const { page = '1', limit = '12' } = req.query;
     const pageNum = parseInt(page as string);
-    const limitNum = parseInt(limit as string);
+    const limitNum = clampLimit(limit);
     const skip = (pageNum - 1) * limitNum;
 
     const user = await prisma.user.findUnique({
@@ -302,8 +304,8 @@ export const getPayrollById = async (req: AuthRequest, res: Response) => {
     }
 
     // Company ownership check
-    if (req.companyId && payroll.employee.companyId !== req.companyId) {
-      return res.status(403).json({ message: 'Access denied' });
+    if (!ownsCompany(req, payroll.employee.companyId)) {
+      return res.status(404).json({ message: 'Payroll not found' });
     }
 
     // Check if user has access (own payroll or any HR-level role)
@@ -345,8 +347,8 @@ export const updatePayroll = async (req: AuthRequest, res: Response) => {
     }
 
     // Company ownership check
-    if (req.companyId && previous.employee.companyId !== req.companyId) {
-      return res.status(403).json({ message: 'Access denied' });
+    if (!ownsCompany(req, previous.employee.companyId)) {
+      return res.status(404).json({ message: 'Payroll not found' });
     }
 
     // Locked check
@@ -366,15 +368,15 @@ export const updatePayroll = async (req: AuthRequest, res: Response) => {
       updateData.pt !== undefined ||
       updateData.tds !== undefined
     ) {
-      const baseSalary = updateData.baseSalary ?? previous.baseSalary;
-      const allowances = updateData.allowances ?? previous.allowances;
-      const deductions = updateData.deductions ?? previous.deductions;
-      const tax = updateData.tax ?? previous.tax;
-      const pf = updateData.pf ?? (previous as any).pf ?? 0;
-      const esi = updateData.esi ?? (previous as any).esi ?? 0;
-      const pt = updateData.pt ?? (previous as any).pt ?? 0;
-      const tds = updateData.tds ?? (previous as any).tds ?? 0;
-      financialUpdate.netSalary = baseSalary + allowances - deductions - tax - (pf || 0) - (esi || 0) - (pt || 0) - (tds || 0);
+      const baseSalary = toNumber(updateData.baseSalary ?? previous.baseSalary);
+      const allowances = toNumber(updateData.allowances ?? previous.allowances);
+      const deductions = toNumber(updateData.deductions ?? previous.deductions);
+      const tax = toNumber(updateData.tax ?? previous.tax);
+      const pf = toNumber(updateData.pf ?? (previous as any).pf);
+      const esi = toNumber(updateData.esi ?? (previous as any).esi);
+      const pt = toNumber(updateData.pt ?? (previous as any).pt);
+      const tds = toNumber(updateData.tds ?? (previous as any).tds);
+      financialUpdate.netSalary = baseSalary + allowances - deductions - tax - pf - esi - pt - tds;
     }
 
     const payroll = await prisma.payroll.update({
@@ -409,6 +411,161 @@ export const updatePayroll = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'Validation error', errors: error.errors });
     }
     res.status(500).json({ message: error.message || 'Failed to update payroll' });
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Payroll lock (P4): a locked payroll is immutable — recalculation and edits
+// refuse it. Lock after review/payment so later attendance edits can't change
+// paid amounts.
+// ---------------------------------------------------------------------------
+
+const findPayrollInScope = async (req: AuthRequest, id: string) => {
+  const payroll = await prisma.payroll.findUnique({
+    where: { id },
+    include: { employee: { select: { id: true, companyId: true, firstName: true, lastName: true } } },
+  });
+  if (!payroll || !ownsCompany(req, payroll.employee.companyId)) return null;
+  return payroll;
+};
+
+export const lockPayrollById = async (req: AuthRequest, res: Response) => {
+  try {
+    const payroll = await findPayrollInScope(req, req.params.id);
+    if (!payroll) return res.status(404).json({ message: 'Payroll not found' });
+    if (payroll.isLocked) return res.status(400).json({ message: 'Payroll is already locked' });
+    const updated = await prisma.payroll.update({
+      where: { id: payroll.id },
+      data: { isLocked: true, lockedAt: new Date(), lockedBy: req.userId || null },
+    });
+    res.json({ message: 'Payroll locked', payroll: updated });
+  } catch {
+    res.status(500).json({ message: 'Failed to lock payroll' });
+  }
+};
+
+export const unlockPayrollById = async (req: AuthRequest, res: Response) => {
+  try {
+    const payroll = await findPayrollInScope(req, req.params.id);
+    if (!payroll) return res.status(404).json({ message: 'Payroll not found' });
+    if (!payroll.isLocked) return res.status(400).json({ message: 'Payroll is not locked' });
+    const updated = await prisma.payroll.update({
+      where: { id: payroll.id },
+      data: { isLocked: false, lockedAt: null, lockedBy: null },
+    });
+    res.json({ message: 'Payroll unlocked', payroll: updated });
+  } catch {
+    res.status(500).json({ message: 'Failed to unlock payroll' });
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Statutory settings (P4): per-company PF/ESI/PT/TDS configuration.
+// ---------------------------------------------------------------------------
+
+export const getStatutorySettings = async (req: AuthRequest, res: Response) => {
+  try {
+    const { getStatutoryConfig, PT_STATE_PRESETS, NEW_REGIME_SLABS, OLD_REGIME_SLABS, DEFAULT_STATUTORY_CONFIG } =
+      await import('../services/statutory.service');
+    const config = await getStatutoryConfig(req.companyId);
+    res.json({
+      config,
+      presets: {
+        ptStates: Object.entries(PT_STATE_PRESETS).map(([code, p]) => ({ code, label: p.label, slabs: p.slabs })),
+        tdsRegimes: {
+          NEW: { slabs: NEW_REGIME_SLABS, standardDeduction: 75000, rebateLimit: 1200000, cessRate: 0.04 },
+          OLD: { slabs: OLD_REGIME_SLABS, standardDeduction: 50000, rebateLimit: 500000, cessRate: 0.04 },
+        },
+        defaults: DEFAULT_STATUTORY_CONFIG,
+      },
+    });
+  } catch {
+    res.status(500).json({ message: 'Failed to load statutory settings' });
+  }
+};
+
+export const updateStatutorySettings = async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'No company context for this account' });
+    const { saveStatutoryConfig } = await import('../services/statutory.service');
+    const config = await saveStatutoryConfig(req.companyId, req.body?.config ?? req.body);
+    res.json({ message: 'Statutory settings saved. They apply to payrolls generated from now on.', config });
+  } catch {
+    res.status(500).json({ message: 'Failed to save statutory settings' });
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Payslip PDF (P4, mobile parity): server-rendered payslip download.
+// ---------------------------------------------------------------------------
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+const inr = (v: any): string => `Rs. ${toNumber(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+export const downloadPayslipPdf = async (req: AuthRequest, res: Response) => {
+  try {
+    const payroll = await prisma.payroll.findUnique({
+      where: { id: req.params.id },
+      include: {
+        employee: {
+          include: {
+            user: { select: { id: true } },
+            department: { select: { name: true } },
+            designation: { select: { name: true } },
+            company: { select: { name: true } },
+          },
+        },
+      },
+    });
+    if (!payroll) return res.status(404).json({ message: 'Payroll not found' });
+
+    const isOwn = payroll.employee.user?.id === req.userId;
+    const isHr = ['SUPER_ADMIN', 'COMPANY_ADMIN', 'HR'].includes(req.userRole || '');
+    if (!isOwn && (!isHr || !ownsCompany(req, payroll.employee.companyId))) {
+      return res.status(404).json({ message: 'Payroll not found' });
+    }
+
+    const { renderTextToPdf } = await import('../services/pdf.service');
+    const e = payroll.employee;
+    const label = `${MONTH_NAMES[payroll.month - 1] || payroll.month} ${payroll.year}`;
+    const gross = toNumber(payroll.baseSalary) + toNumber(payroll.allowances);
+    const lines = [
+      `${e.company?.name || 'GrandHR'}`,
+      `PAYSLIP — ${label}`,
+      '',
+      `Employee: ${e.firstName} ${e.lastName} (${e.employeeId})`,
+      `Department: ${e.department?.name || '—'}    Designation: ${e.designation?.name || '—'}`,
+      `Status: ${payroll.status}${payroll.paidDate ? `    Paid on: ${payroll.paidDate.toISOString().slice(0, 10)}` : ''}`,
+      '',
+      'EARNINGS',
+      `  Base salary (attendance-adjusted): ${inr(payroll.baseSalary)}`,
+      `  Allowances: ${inr(payroll.allowances)}`,
+      `  Gross: ${inr(gross)}`,
+      '',
+      'DEDUCTIONS',
+      `  Provident Fund (PF): ${inr(payroll.pf)}`,
+      `  ESI: ${inr(payroll.esi)}`,
+      `  Professional Tax: ${inr(payroll.pt)}`,
+      `  TDS: ${inr(payroll.tds)}`,
+      `  Total deductions: ${inr(payroll.deductions)}`,
+      '',
+      `NET PAY: ${inr(payroll.netSalary)}`,
+      '',
+      `Payable days: ${payroll.attendanceDays ?? '—'}    Leave days: ${payroll.leaveDays ?? '—'}    LOP days: ${payroll.lopDays ?? '—'}`,
+      '',
+      'This is a system-generated payslip and does not require a signature.',
+    ].join('\n');
+
+    const pdf = await renderTextToPdf(lines, {
+      title: `Payslip ${label}`,
+      companyName: e.company?.name || undefined,
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="payslip-${payroll.year}-${String(payroll.month).padStart(2, '0')}.pdf"`);
+    res.send(pdf);
+  } catch {
+    res.status(500).json({ message: 'Failed to generate payslip' });
   }
 };
 

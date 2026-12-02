@@ -61,9 +61,18 @@ echo "📦 Installing backend deps..."
 cd backend
 npm ci --omit=optional
 
-# ---- 3. Apply DB schema (additive; aborts if it would lose data) ----------
-echo "🗄️  Applying database schema (prisma db push)..."
-npx prisma db push
+# ---- 3. Apply pending migrations -------------------------------------------
+# ONE-TIME on an existing database (first deploy after migrations were added):
+#   npx prisma migrate resolve --applied 0_init
+# marks the baseline as already applied; migrate deploy then applies the rest.
+echo "🗄️  Applying database migrations (prisma migrate deploy)..."
+npx prisma migrate deploy
+
+# The subscription gate fails CLOSED: a company without a subscription row is
+# blocked from mutations. This backfill is idempotent (only touches companies
+# with no subscription) and MUST run before the new build starts serving.
+echo "🧾 Backfilling trial subscriptions for companies without one..."
+npx tsx src/scripts/backfill-subscriptions.ts --apply
 
 # ---- 4. Build (also runs prisma generate) ---------------------------------
 echo "🏗️  Building backend..."
@@ -71,6 +80,8 @@ npm run build
 
 # ---- 5. Restart ------------------------------------------------------------
 echo "🔄 Restarting backend..."
+# Kill the legacy process name so a stale duplicate server can never linger.
+pm2 delete grandhr-api >/dev/null 2>&1 || true
 pm2 restart grandhr-backend || {
   echo "⚠️  PM2 process not found. Starting..."
   pm2 start dist/index.js --name grandhr-backend

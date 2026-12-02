@@ -7,7 +7,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
-import { PrismaClient } from '@prisma/client';
+import prisma from './lib/prisma';
 
 import { env } from './config/env';
 
@@ -34,15 +34,19 @@ import emailTemplateRoutes from './routes/emailTemplate.routes';
 import reportsRoutes from './routes/reports.routes';
 import pushRoutes from './routes/push.routes';
 import gdprRoutes from './routes/gdpr.routes';
+import paymentRoutes from './routes/payment.routes';
+import orgRoutes from './routes/org.routes';
+import recruitmentRoutes from './routes/recruitment.routes';
+import lifecycleRoutes from './routes/lifecycle.routes';
 
 // Middleware
 import { apiLimiter } from './middleware/rateLimiter.middleware';
 import { activityLogger } from './middleware/activityLogger.middleware';
 import { csrfProtection } from './middleware/csrf.middleware';
 import { enforceSubscription } from './middleware/subscription.middleware';
+import { httpLogger } from './lib/logger';
 
 const app = express();
-const prisma = new PrismaClient();
 
 // ---- Trust proxy: required when behind Render/Heroku/Nginx so req.ip + rate
 // limiters work against the original client IP.
@@ -97,10 +101,16 @@ app.use(
   }),
 );
 
+// Razorpay webhook needs the RAW body to verify its HMAC signature, so this
+// route's parser must be registered before the JSON parser below.
+app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
+
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(cookieParser());
 
+// Structured request logging with X-Request-Id correlation (lib/logger.ts).
+app.use(httpLogger);
 app.use(activityLogger);
 
 // ---- Health endpoints (no rate limit, no auth). /healthz is for liveness
@@ -156,6 +166,10 @@ app.use('/api/email-templates', emailTemplateRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/push', pushRoutes);
 app.use('/api/gdpr', gdprRoutes);
+app.use('/api/payments', paymentRoutes);
+app.use('/api/org', orgRoutes);
+app.use('/api/recruitment', recruitmentRoutes);
+app.use('/api/lifecycle', lifecycleRoutes);
 
 // 404 for unmatched routes
 app.use((_req, res) => {
@@ -165,10 +179,6 @@ app.use((_req, res) => {
 // ---- Final error handler. Sentry captures unhandled errors via its automatic
 // instrumentation; this handler turns them into clean JSON for the client and
 // avoids leaking stack traces in production.
-app.use((_req, res) => {
-  res.status(404).json({ message: 'Route not found' });
-});
-
 app.use(
   (err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (env.SENTRY.enabled) {
@@ -191,10 +201,11 @@ app.use(
 // Export the app for serverless platforms.
 export default app;
 
-// Standalone server boot (Render, Docker, plain node).
-if (!env.IS_VERCEL) {
-  app.listen(env.PORT, () => {
-    console.log(`\n🚀 GrandHR Backend Server running on port ${env.PORT} [${env.NODE_ENV}]`);
+// Standalone server boot (Render, Docker, plain node). Tests import the app
+// via supertest and must not open a port or start the scheduler.
+if (!env.IS_VERCEL && !env.isTest) {
+  app.listen(env.PORT, env.HOST, () => {
+    console.log(`\n🚀 GrandHR Backend Server running on ${env.HOST}:${env.PORT} [${env.NODE_ENV}]`);
   });
 
   // Scheduler boots only when DATABASE_URL is configured. Postgres + Mongo

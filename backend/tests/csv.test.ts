@@ -46,3 +46,20 @@ describe('parseCsv (bulk import)', () => {
     expect(parseCsv('')).toEqual([]);
   });
 });
+
+import { csvCell } from '../src/controllers/reports.controller';
+
+describe('csvCell (report export)', () => {
+  it('neutralizes formula-injection prefixes', () => {
+    expect(csvCell('=HYPERLINK("http://evil")')).toBe(`"'=HYPERLINK(""http://evil"")"`);
+    expect(csvCell('+1+2')).toBe("'+1+2");
+    expect(csvCell('@cmd')).toBe("'@cmd");
+    expect(csvCell('-2+3')).toBe("'-2+3");
+  });
+
+  it('leaves ordinary values untouched', () => {
+    expect(csvCell('Alice')).toBe('Alice');
+    expect(csvCell(1234.5)).toBe('1234.5');
+    expect(csvCell(null)).toBe('');
+  });
+});

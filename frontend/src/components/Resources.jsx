@@ -17,10 +17,7 @@ const Resources = () => {
       category: 'Tools & Generators',
       icon: '🛠️',
       items: [
-        { title: 'Document Generator', description: 'Generate HR documents instantly', link: '/offer-letter' },
-        { title: 'Org Hierarchy Builder', description: 'Create organizational charts', link: '/hierarchy' },
-        { title: 'Salary Calculator', description: 'Calculate employee salaries', link: '/calculator' },
-        { title: 'Leave Balance Calculator', description: 'Track leave balances', link: '/leave-calculator' }
+        { title: 'Document Generator', description: 'Generate HR documents instantly', link: '/offer-letter' }
       ]
     },
     {

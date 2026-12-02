@@ -4,6 +4,7 @@
  */
 
 import { Request, Response } from 'express';
+import { AuthRequest } from '../middleware/auth.middleware';
 import { PricingService } from '../modules/pricing/services/pricing.service';
 import { z } from 'zod';
 
@@ -154,6 +155,17 @@ export const validatePlan = async (req: Request, res: Response) => {
 export const getSubscription = async (req: Request, res: Response) => {
   try {
     const { companyId } = req.params;
+
+    // Billing details are tenant-private: only the company's own users (or the
+    // platform operator) may read them.
+    const caller = req as AuthRequest;
+    if (caller.userRole !== 'SUPER_ADMIN' && caller.companyId !== companyId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied',
+      });
+    }
+
     const subscription = await PricingService.getCompanySubscription(companyId);
 
     if (!subscription) {

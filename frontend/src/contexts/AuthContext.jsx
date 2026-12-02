@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import api, { TOKEN_KEY, USER_KEY, setUnauthorizedHandler } from '../api/client';
+import api, { USER_KEY, setUnauthorizedHandler } from '../api/client';
 import { authApi } from '../api/auth';
 
 const AuthContext = createContext(null);
@@ -60,8 +60,9 @@ export const AuthProvider = ({ children }) => {
     return () => setUnauthorizedHandler(null);
   }, []);
 
-  const persist = useCallback((token, u) => {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
+  // Session lives in HttpOnly cookies set by the server; we only cache the
+  // (non-sensitive) profile for instant paint on reload.
+  const persist = useCallback((u) => {
     if (u) localStorage.setItem(USER_KEY, JSON.stringify(u));
     setUser(u);
   }, []);
@@ -74,9 +75,9 @@ export const AuthProvider = ({ children }) => {
       if (data?.mfaRequired) {
         return { data: { mfaRequired: true, mfaToken: data.mfaToken }, error: null };
       }
-      const { user: u, token } = data;
-      persist(token, u);
-      return { data: { user: u, token }, error: null };
+      const { user: u } = data;
+      persist(u);
+      return { data: { user: u }, error: null };
     } catch (err) {
       return {
         data: null,
@@ -88,9 +89,9 @@ export const AuthProvider = ({ children }) => {
   const verifyMfa = useCallback(async (mfaToken, code) => {
     try {
       const data = await authApi.verifyMfaLogin({ mfaToken, code });
-      const { user: u, token } = data;
-      persist(token, u);
-      return { data: { user: u, token }, error: null };
+      const { user: u } = data;
+      persist(u);
+      return { data: { user: u }, error: null };
     } catch (err) {
       return {
         data: null,
@@ -102,9 +103,9 @@ export const AuthProvider = ({ children }) => {
   const signUp = useCallback(async (payload) => {
     try {
       const data = await authApi.register(payload);
-      const { user: u, token } = data;
-      persist(token, u);
-      return { data: { user: u, token }, error: null };
+      const { user: u } = data;
+      persist(u);
+      return { data: { user: u }, error: null };
     } catch (err) {
       return {
         data: null,
@@ -115,7 +116,6 @@ export const AuthProvider = ({ children }) => {
 
   const signOut = useCallback(async () => {
     try { await api.post('/auth/logout').catch(() => {}); } catch { /* ignore */ }
-    localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     setUser(null);
     return { error: null };

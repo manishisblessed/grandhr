@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import api from '../api/client';
 import { useToast } from './ToastContext';
+import { useAuth } from './AuthContext';
 
 const NotificationContext = createContext({});
 
@@ -13,12 +14,10 @@ export const NotificationProvider = ({ children }) => {
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const { showInfo } = useToast();
+  const { isAuthenticated } = useAuth();
 
-  // Fetch notifications from API
+  // Fetch notifications from API (cookie session authenticates the request)
   const fetchNotifications = useCallback(async () => {
-    const token = localStorage.getItem('hr_token');
-    if (!token) return;
-
     try {
       setLoading(true);
       const response = await api.get('/notifications');
@@ -91,33 +90,20 @@ export const NotificationProvider = ({ children }) => {
     }
   };
 
-  // Poll for new notifications every 30 seconds
+  // Poll while signed in; clear state on sign-out. Keyed to auth state, so a
+  // fresh login starts fetching immediately and logout stops the interval.
   useEffect(() => {
-    const token = localStorage.getItem('hr_token');
-    if (!token) return;
+    if (!isAuthenticated) {
+      setNotifications([]);
+      setUnreadCount(0);
+      return;
+    }
 
     fetchNotifications();
 
     const interval = setInterval(fetchNotifications, 30000);
     return () => clearInterval(interval);
-  }, [fetchNotifications]);
-
-  // Re-fetch when user logs in
-  useEffect(() => {
-    const handleStorageChange = (e) => {
-      if (e.key === 'hr_token') {
-        if (e.newValue) {
-          fetchNotifications();
-        } else {
-          setNotifications([]);
-          setUnreadCount(0);
-        }
-      }
-    };
-
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, [fetchNotifications]);
+  }, [isAuthenticated, fetchNotifications]);
 
   const value = {
     notifications,

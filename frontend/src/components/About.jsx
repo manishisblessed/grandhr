@@ -103,7 +103,7 @@ const About = () => {
                       'Multi-company management from one dashboard',
                       'AI-powered HR chatbot',
                       'Real-time analytics & custom reports',
-                      'Secure cloud platform with 99.9% uptime',
+                      'Secure cloud platform with encrypted data and daily backups',
                     ].map((item, idx) => (
                       <li key={idx} className="flex items-start group">
                         <span className="w-6 h-6 bg-accent-100 text-accent-600 rounded-full flex items-center justify-center text-xs mr-3 flex-shrink-0 mt-0.5 group-hover:bg-accent-600 group-hover:text-white transition-colors">✓</span>

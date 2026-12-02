@@ -2,8 +2,11 @@ import axios from 'axios';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
-export const TOKEN_KEY = 'hr_token';
 export const USER_KEY = 'hr_user';
+
+// Auth is cookie-only (HttpOnly). A Bearer token was previously mirrored into
+// localStorage under this key; clear any stale copy left by older builds.
+try { localStorage.removeItem('hr_token'); } catch { /* ignore */ }
 
 const CSRF_COOKIE = 'gh_csrf';
 const MUTATING = new Set(['post', 'put', 'patch', 'delete']);
@@ -23,12 +26,9 @@ export const api = axios.create({
   withCredentials: true,
 });
 
-// ----- Auth header injection + CSRF -----
+// ----- CSRF double-submit header -----
 api.interceptors.request.use(
   (config) => {
-    // Bearer is kept as a fallback for backwards-compat; the cookie is primary.
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (token) config.headers.Authorization = `Bearer ${token}`;
     if (MUTATING.has((config.method || 'get').toLowerCase())) {
       const csrf = readCookie(CSRF_COOKIE);
       if (csrf) config.headers['X-CSRF-Token'] = csrf;
@@ -50,11 +50,8 @@ function refreshSession() {
   if (!refreshPromise) {
     refreshPromise = api
       .post('/auth/refresh')
-      .then((res) => {
-        const newToken = res?.data?.accessToken || res?.data?.token;
-        if (newToken) localStorage.setItem(TOKEN_KEY, newToken);
-        return true;
-      })
+      // Success rotates the HttpOnly cookies server-side; nothing to store here.
+      .then(() => true)
       .catch(() => false)
       .finally(() => {
         refreshPromise = null;
@@ -80,7 +77,6 @@ api.interceptors.response.use(
 
     if (status === 401) {
       if (!isAuthCall) {
-        localStorage.removeItem(TOKEN_KEY);
         localStorage.removeItem(USER_KEY);
         if (typeof onUnauthorized === 'function') onUnauthorized();
       }
@@ -92,6 +88,10 @@ api.interceptors.response.use(
         error?.response?.data?.message ||
         'Your subscription is inactive. Please renew your plan to continue.';
       error.subscriptionInactive = true;
+      // Let shells show a persistent "renew your plan" banner.
+      window.dispatchEvent(new CustomEvent('grandhr:subscription-inactive', {
+        detail: { message: error.friendlyMessage },
+      }));
       return Promise.reject(error);
     }
 

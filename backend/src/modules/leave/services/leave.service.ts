@@ -1,8 +1,8 @@
-import { PrismaClient, LeaveType, LeaveStatus, LeaveDurationType } from '@prisma/client';
+import { LeaveType, LeaveStatus, LeaveDurationType } from '@prisma/client';
+import prisma from '../../../lib/prisma';
 import { LeaveBalanceService } from './leave-balance.service';
 import { LeavePolicyService } from './leave-policy.service';
 
-const prisma = new PrismaClient();
 
 export class LeaveService {
   /**

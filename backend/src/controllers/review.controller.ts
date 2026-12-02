@@ -2,6 +2,8 @@ import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
+import { employeeCompanyWhere, findEmployeeInScope, ownsCompany } from '../utils/scope';
+import { clampLimit } from '../utils/pagination';
 
 const createReviewSchema = z.object({
   employeeId: z.string(),
@@ -25,6 +27,12 @@ export const createReview = async (req: AuthRequest, res: Response) => {
 
     if (!reviewer || !reviewer.employee) {
       return res.status(404).json({ message: 'Reviewer not found' });
+    }
+
+    // The reviewed employee must belong to the caller's tenant.
+    const target = await findEmployeeInScope(req, data.employeeId);
+    if (!target) {
+      return res.status(404).json({ message: 'Employee not found' });
     }
 
     const review = await prisma.performanceReview.create({
@@ -74,7 +82,7 @@ export const getReviews = async (req: AuthRequest, res: Response) => {
   try {
     const { employeeId, reviewerId, period, status, page = '1', limit = '10' } = req.query;
     const pageNum = parseInt(page as string);
-    const limitNum = parseInt(limit as string);
+    const limitNum = clampLimit(limit);
     const skip = (pageNum - 1) * limitNum;
 
     const where: any = {};
@@ -82,9 +90,7 @@ export const getReviews = async (req: AuthRequest, res: Response) => {
     if (reviewerId) where.reviewerId = reviewerId;
     if (period) where.period = period;
     if (status) where.status = status;
-    if (req.companyId) {
-      where.employee = { companyId: req.companyId };
-    }
+    Object.assign(where, employeeCompanyWhere(req));
 
     const [reviews, total] = await Promise.all([
       prisma.performanceReview.findMany({
@@ -196,8 +202,8 @@ export const getReviewById = async (req: AuthRequest, res: Response) => {
     }
 
     // Company ownership check
-    if (req.companyId && review.employee.companyId !== req.companyId) {
-      return res.status(403).json({ message: 'Access denied' });
+    if (!ownsCompany(req, review.employee.companyId)) {
+      return res.status(404).json({ message: 'Review not found' });
     }
 
     res.json({ review });
@@ -234,8 +240,8 @@ export const updateReview = async (req: AuthRequest, res: Response) => {
     }
 
     // Company ownership check
-    if (req.companyId && review.employee.companyId !== req.companyId) {
-      return res.status(403).json({ message: 'Access denied' });
+    if (!ownsCompany(req, review.employee.companyId)) {
+      return res.status(404).json({ message: 'Review not found' });
     }
 
     // Check if user is the reviewer or admin/hr

@@ -309,7 +309,9 @@ export const toggleUserStatus = async (req: AuthRequest, res: Response) => {
 
     const updated = await prisma.user.update({
       where: { id },
-      data: { isActive: !user.isActive },
+      // Bumping tokenVersion revokes every outstanding access/refresh token,
+      // so a deactivation takes effect immediately, not at token expiry.
+      data: { isActive: !user.isActive, tokenVersion: { increment: 1 } },
       select: {
         id: true,
         email: true,
@@ -348,6 +350,9 @@ export const toggleCompanyStatus = async (req: AuthRequest, res: Response) => {
       },
     });
 
+    const { invalidateSubscriptionCache } = await import('../middleware/subscription.middleware');
+    invalidateSubscriptionCache(id);
+
     res.json({
       success: true,
       message: `Company ${updated.isActive ? 'activated' : 'deactivated'} successfully`,
@@ -379,7 +384,9 @@ export const updateUserRole = async (req: AuthRequest, res: Response) => {
 
     const updated = await prisma.user.update({
       where: { id },
-      data: { role },
+      // Bumping tokenVersion forces re-login so the old role can't be used
+      // from a still-valid access token.
+      data: { role, tokenVersion: { increment: 1 } },
       select: {
         id: true,
         email: true,

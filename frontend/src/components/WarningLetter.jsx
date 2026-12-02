@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 
 import { formatDate } from '../utils/pdfUtils';
 import { jsPDF } from 'jspdf';
@@ -721,7 +722,7 @@ const WarningLetter = () => {
               <div className="p-6">
                 <div
                   className="preview-content bg-white p-6 rounded-lg border-2 border-gray-200 max-h-[calc(100vh-300px)] overflow-y-auto"
-                  dangerouslySetInnerHTML={{ __html: previewContent }}
+                  dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(previewContent || '') }}
                 />
                 <div className="flex flex-col sm:flex-row gap-3 mt-4">
                   <button

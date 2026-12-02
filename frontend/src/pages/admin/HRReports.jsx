@@ -602,7 +602,15 @@ function PayrollTab() {
             </SelectContent>
           </Select>
         </div>
-        <ExportButton path="/reports/payroll" params={{ month, year }} />
+        <div className="flex flex-wrap gap-2">
+          <ExportButton path="/reports/payroll" params={{ month, year }} />
+          <ExportButton path="/reports/statutory" params={{ month, year }} label="Statutory register" />
+          <ExportButton
+            path="/reports/form16"
+            params={{ fy: month >= 4 ? year : year - 1 }}
+            label={`Form 16 data (FY ${month >= 4 ? year : year - 1})`}
+          />
+        </div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">

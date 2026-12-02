@@ -27,11 +27,28 @@ jobs:
             REPO_PATH="${{ secrets.EC2_APP_PATH }}"
             [ -z "$REPO_PATH" ] && REPO_PATH=/home/ubuntu/GrandHR
             cd "$REPO_PATH"
+            PREV_SHA="$(git rev-parse HEAD)"
             git fetch origin main
             git reset --hard origin/main
-            cd backend
-            npm ci
-            npx prisma generate
-            npm run build
-            pm2 restart grandhr-api --update-env || pm2 start dist/index.js --name grandhr-api
-            pm2 save
+            # Single canonical deploy path: env checks, migrate deploy,
+            # subscription backfill, build, pm2 restart (grandhr-backend).
+            bash deploy-backend-ec2.sh
+
+            # Health gate: the new build must answer /readyz (DB ping) or we
+            # roll back to the previous commit. DB migrations are additive and
+            # are intentionally NOT rolled back.
+            HEALTH_OK=0
+            for i in $(seq 1 10); do
+              sleep 3
+              if curl -fsS http://127.0.0.1:5000/readyz > /dev/null; then HEALTH_OK=1; break; fi
+            done
+            if [ "$HEALTH_OK" -ne 1 ]; then
+              echo "❌ /readyz failed — rolling back to $PREV_SHA"
+              git reset --hard "$PREV_SHA"
+              cd backend
+              npm ci --omit=optional
+              npm run build
+              pm2 restart grandhr-backend --update-env
+              exit 1
+            fi
+            echo "✅ /readyz healthy"

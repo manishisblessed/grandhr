@@ -1,7 +1,7 @@
-import { PrismaClient, LeaveType } from '@prisma/client';
+import { LeaveType } from '@prisma/client';
+import prisma from '../../../lib/prisma';
 import { LeavePolicyService } from './leave-policy.service';
 
-const prisma = new PrismaClient();
 
 export interface LeaveBalanceInputs {
   accrualRate?: number | null;
@@ -33,6 +33,9 @@ export function computeLeaveBalance(inputs: LeaveBalanceInputs): LeaveBalanceRes
       typeof inputs.maxCarryForward === 'number' && inputs.maxCarryForward !== null
         ? Math.min(inputs.previousBalance, inputs.maxCarryForward)
         : inputs.previousBalance;
+    // A negative prior-year balance (overdrawn leave) never carries forward
+    // as a debt — it was already unpaid in its own year.
+    carryForward = Math.max(0, carryForward);
   }
 
   const balance = accrued + carryForward - inputs.used;
@@ -75,14 +78,27 @@ export class LeaveBalanceService {
       },
     });
 
-    // Calculate accrual
+    // Months of accrual earned so far: includes the current month, capped at
+    // a full year. (January = 1 month accrued, December = 12.)
     const currentDate = new Date();
-    const startOfYear = new Date(year, 0, 1);
-    const monthsElapsed = Math.max(
-      0,
-      (currentDate.getMonth() - startOfYear.getMonth()) +
-        (currentDate.getFullYear() - year) * 12
+    const monthsElapsed = Math.min(
+      12,
+      Math.max(
+        0,
+        (currentDate.getFullYear() - year) * 12 + currentDate.getMonth() + 1
+      )
     );
+
+    // Carry-forward comes from the PRIOR year's closing balance. Reading the
+    // same year's row here would re-add the current balance on every
+    // recomputation and inflate it without bound.
+    const previousYearRow = await prisma.leaveBalance.findFirst({
+      where: {
+        employeeId,
+        leaveType,
+        year: year - 1,
+      },
+    });
 
     // Get used leaves
     const leaves = await prisma.leave.findMany({
@@ -90,7 +106,7 @@ export class LeaveBalanceService {
         employeeId,
         type: leaveType,
         startDate: {
-          gte: startOfYear,
+          gte: new Date(year, 0, 1),
           lt: new Date(year + 1, 0, 1),
         },
         status: 'APPROVED',
@@ -110,7 +126,7 @@ export class LeaveBalanceService {
       used,
       carryForwardEnabled: policy.carryForward,
       maxCarryForward: policy.maxCarryForward,
-      previousBalance: balance?.balance,
+      previousBalance: previousYearRow?.balance,
     });
 
     // Update or create balance

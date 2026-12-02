@@ -45,7 +45,8 @@ import {
   SelectValue,
 } from '../../components/ui/select';
 
-import { payrollApi } from '../../api/payroll';
+import { payrollApi, downloadPayslipPdf } from '../../api/payroll';
+import { useAuth } from '../../contexts/AuthContext';
 import { formatCurrency, formatDate, getInitials, cn } from '../../lib/utils';
 
 const MONTHS = [
@@ -130,6 +131,32 @@ export default function HRPayroll() {
     },
     onError: (e) => toast.error(e?.response?.data?.message || 'Failed to update'),
   });
+
+  const lockMut = useMutation({
+    mutationFn: ({ id, lock }) => (lock ? payrollApi.lock(id) : payrollApi.unlock(id)),
+    onSuccess: (resp) => {
+      toast.success(resp?.message || 'Done');
+      qc.invalidateQueries({ queryKey: ['hr-payroll', month, year] });
+    },
+    onError: (e) => toast.error(e?.response?.data?.message || 'Failed'),
+  });
+
+  const { user } = useAuth();
+  const canUnlock = ['COMPANY_ADMIN', 'SUPER_ADMIN'].includes(user?.role);
+  const onToggleLock = (p) => {
+    if (p.isLocked && !canUnlock) {
+      toast.error('Only a company admin can unlock a payroll');
+      return;
+    }
+    lockMut.mutate({ id: p.id, lock: !p.isLocked });
+  };
+  const onPayslip = async (p) => {
+    try {
+      await downloadPayslipPdf(p.id);
+    } catch (e) {
+      toast.error(e?.message || 'Could not download payslip');
+    }
+  };
 
   const monthLabel = `${MONTHS[month - 1]} ${year}`;
 
@@ -230,6 +257,8 @@ export default function HRPayroll() {
                           payroll={p}
                           onView={() => setViewing(p)}
                           onEdit={() => setEditing(p)}
+                          onToggleLock={() => onToggleLock(p)}
+                          onPayslip={() => onPayslip(p)}
                         />
                       ))}
                     </AnimatePresence>
@@ -246,6 +275,8 @@ export default function HRPayroll() {
                       payroll={p}
                       onView={() => setViewing(p)}
                       onEdit={() => setEditing(p)}
+                      onToggleLock={() => onToggleLock(p)}
+                      onPayslip={() => onPayslip(p)}
                     />
                   ))}
                 </AnimatePresence>
@@ -359,7 +390,7 @@ function KpiCard({ label, value, icon: Icon, accent, big }) {
   );
 }
 
-function PayrollRow({ payroll, onView, onEdit }) {
+function PayrollRow({ payroll, onView, onEdit, onToggleLock, onPayslip }) {
   const e = payroll.employee || {};
   const status = STATUS_META[payroll.status] || STATUS_META.PENDING;
   const totalDeductions = (payroll.deductions || 0) + (payroll.tax || 0) + (payroll.pf || 0) + (payroll.tds || 0);
@@ -406,13 +437,26 @@ function PayrollRow({ payroll, onView, onEdit }) {
             <Pencil className="size-4" />
             <span className="hidden xl:inline">Edit</span>
           </Button>
+          <Button
+            variant="ghost" size="sm" onClick={onPayslip}
+            title="Download payslip PDF" aria-label="Download payslip PDF"
+          >
+            <ArrowDownToLine className="size-4" />
+          </Button>
+          <Button
+            variant="ghost" size="sm" onClick={onToggleLock}
+            title={payroll.isLocked ? 'Unlock payroll (admin only)' : 'Lock payroll'}
+            aria-label={payroll.isLocked ? 'Unlock payroll' : 'Lock payroll'}
+          >
+            <Lock className={`size-4 ${payroll.isLocked ? 'text-amber-500' : ''}`} />
+          </Button>
         </div>
       </td>
     </motion.tr>
   );
 }
 
-function PayrollMobileRow({ payroll, onView, onEdit }) {
+function PayrollMobileRow({ payroll, onView, onEdit, onToggleLock, onPayslip }) {
   const e = payroll.employee || {};
   const status = STATUS_META[payroll.status] || STATUS_META.PENDING;
   return (
@@ -444,6 +488,10 @@ function PayrollMobileRow({ payroll, onView, onEdit }) {
         <div className="flex gap-1">
           <Button variant="outline" size="sm" onClick={onView}><Eye className="size-4" /> View</Button>
           <Button variant="outline" size="sm" onClick={onEdit} disabled={payroll.isLocked}><Pencil className="size-4" /></Button>
+          <Button variant="outline" size="sm" onClick={onPayslip} aria-label="Download payslip PDF"><ArrowDownToLine className="size-4" /></Button>
+          <Button variant="outline" size="sm" onClick={onToggleLock} aria-label={payroll.isLocked ? 'Unlock payroll' : 'Lock payroll'}>
+            <Lock className={`size-4 ${payroll.isLocked ? 'text-amber-500' : ''}`} />
+          </Button>
         </div>
       </div>
     </motion.div>

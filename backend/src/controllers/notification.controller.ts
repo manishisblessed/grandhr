@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import prisma from '../lib/prisma';
+import { clampLimit } from '../utils/pagination';
 
 /**
  * Register / refresh an Expo push token for the current user's device.
@@ -32,7 +33,7 @@ export const getNotifications = async (req: AuthRequest, res: Response) => {
     const notifications = await prisma.notification.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
-      take: parseInt(limit as string),
+      take: clampLimit(limit, 20, 100),
       skip: parseInt(offset as string),
     });
 
@@ -151,6 +152,16 @@ export const createNotification = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'userId, title, and message are required' });
     }
 
+    // The recipient must be in the sender's own company: HR of company A must
+    // not be able to push notifications (or phishing links) to company B.
+    const target = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { companyId: true },
+    });
+    if (!target || !req.companyId || target.companyId !== req.companyId) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
     const notification = await prisma.notification.create({
       data: {
         userId,
@@ -217,6 +228,13 @@ export const createNotificationHelper = async (
         await sendExpoPushToUser(userId, payload);
       } catch (err) {
         console.warn('[notification] expo-push dispatch failed:', err);
+      }
+      try {
+        // Optional WhatsApp channel (no-op unless WHATSAPP_* env is set).
+        const { sendWhatsAppToUser } = await import('../services/whatsapp.service');
+        await sendWhatsAppToUser(userId, title, message);
+      } catch (err) {
+        console.warn('[notification] whatsapp dispatch failed:', err);
       }
     })();
 

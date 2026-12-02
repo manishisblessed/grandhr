@@ -1,6 +1,6 @@
-import { PrismaClient, EmploymentStatus, LifecycleEventType } from '@prisma/client';
+import { EmploymentStatus, LifecycleEventType } from '@prisma/client';
+import prisma from '../../../lib/prisma';
 
-const prisma = new PrismaClient();
 
 export class EmployeeLifecycleService {
   /**

@@ -5,8 +5,22 @@ import { z } from 'zod';
 import { sendEmployeeWelcomeEmail } from '../utils/email.util';
 import prisma from '../lib/prisma';
 import { encryptJson, decryptJson, maskSensitive } from '../utils/encryption';
+import { companyWhere, findEmployeeInScope, ownsCompany } from '../utils/scope';
+import { clampLimit } from '../utils/pagination';
 
 const HR_LEVEL_ROLES = ['SUPER_ADMIN', 'COMPANY_ADMIN', 'HR'];
+
+// Which roles each caller may grant when creating/importing users. HR must not
+// be able to mint company admins (privilege escalation).
+const ASSIGNABLE_ROLES: Record<string, string[]> = {
+  SUPER_ADMIN: ['COMPANY_ADMIN', 'HR', 'MANAGER', 'EMPLOYEE'],
+  COMPANY_ADMIN: ['COMPANY_ADMIN', 'HR', 'MANAGER', 'EMPLOYEE'],
+  HR: ['HR', 'MANAGER', 'EMPLOYEE'],
+};
+
+function canAssignRole(callerRole: string | undefined, targetRole: string): boolean {
+  return (ASSIGNABLE_ROLES[callerRole || ''] || []).includes(targetRole);
+}
 
 const kycSchema = z
   .object({
@@ -57,7 +71,7 @@ const createEmployeeSchema = z.object({
 });
 
 /** Generate a memorable but secure temp password (e.g. "Bright-Falcon-4291"). */
-const generateTempPassword = (): string => {
+export const generateTempPassword = (): string => {
   const adjectives = ['Bright', 'Bold', 'Calm', 'Swift', 'Quiet', 'Brave', 'Wise', 'Kind', 'Sharp', 'Sunny'];
   const animals = ['Falcon', 'Otter', 'Tiger', 'Panda', 'Eagle', 'Lynx', 'Lion', 'Wolf', 'Hawk', 'Bear'];
   const a = adjectives[Math.floor(Math.random() * adjectives.length)];
@@ -70,16 +84,13 @@ export const getAllEmployees = async (req: AuthRequest, res: Response) => {
   try {
     const { page = '1', limit = '10', search, department } = req.query;
     const pageNum = parseInt(page as string);
-    const limitNum = parseInt(limit as string);
+    const limitNum = clampLimit(limit);
     const skip = (pageNum - 1) * limitNum;
 
     const where: any = {
       isActive: true,
+      ...companyWhere(req),
     };
-
-    if (req.companyId) {
-      where.companyId = req.companyId;
-    }
 
     if (search) {
       where.OR = [
@@ -176,7 +187,7 @@ export const getEmployeeById = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Employee not found' });
     }
 
-    if (req.companyId && employee.companyId && employee.companyId !== req.companyId) {
+    if (!ownsCompany(req, employee.companyId)) {
       return res.status(403).json({ message: 'Access denied' });
     }
 
@@ -190,6 +201,10 @@ export const createEmployee = async (req: AuthRequest, res: Response) => {
   try {
     const data = createEmployeeSchema.parse(req.body);
     const { email, password: providedPassword, employeeId, role, department, designation, departmentId, designationId, ...employeeData } = data;
+
+    if (role && !canAssignRole(req.userRole, role)) {
+      return res.status(403).json({ message: `You are not allowed to assign the ${role} role` });
+    }
 
     const normalizedEmail = email.trim().toLowerCase();
     const existingUser = await prisma.user.findUnique({ where: { email: normalizedEmail } });
@@ -208,6 +223,14 @@ export const createEmployee = async (req: AuthRequest, res: Response) => {
     const joiningDate = employeeData.joiningDate
       ? new Date(employeeData.joiningDate)
       : undefined;
+
+    // A manager reference must stay inside the caller's tenant.
+    if (employeeData.managerId) {
+      const manager = await findEmployeeInScope(req, employeeData.managerId);
+      if (!manager) {
+        return res.status(400).json({ message: 'Manager not found' });
+      }
+    }
 
     const resolvedDeptId = departmentId || undefined;
     const resolvedDesigId = designationId || undefined;
@@ -303,7 +326,7 @@ export const resendCredentials = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Employee not found' });
     }
 
-    if (req.companyId && employee.companyId && employee.companyId !== req.companyId) {
+    if (!ownsCompany(req, employee.companyId)) {
       return res.status(403).json({ message: 'Access denied' });
     }
 
@@ -360,8 +383,15 @@ export const updateEmployee = async (req: AuthRequest, res: Response) => {
     if (!existing) {
       return res.status(404).json({ message: 'Employee not found' });
     }
-    if (req.companyId && existing.companyId && existing.companyId !== req.companyId) {
+    if (!ownsCompany(req, existing.companyId)) {
       return res.status(403).json({ message: 'Access denied' });
+    }
+
+    if (updateData.managerId) {
+      const manager = await findEmployeeInScope(req, updateData.managerId);
+      if (!manager) {
+        return res.status(400).json({ message: 'Manager not found' });
+      }
     }
 
     const data: any = { ...updateData };
@@ -404,7 +434,7 @@ export const deleteEmployee = async (req: AuthRequest, res: Response) => {
     if (!existing) {
       return res.status(404).json({ message: 'Employee not found' });
     }
-    if (req.companyId && existing.companyId && existing.companyId !== req.companyId) {
+    if (!ownsCompany(req, existing.companyId)) {
       return res.status(403).json({ message: 'Access denied' });
     }
 
@@ -445,7 +475,7 @@ export const getEmployeeKyc = async (req: AuthRequest, res: Response) => {
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
 
     // Tenant scoping.
-    if (req.companyId && employee.companyId && employee.companyId !== req.companyId) {
+    if (!ownsCompany(req, employee.companyId)) {
       return res.status(403).json({ message: 'Access denied' });
     }
 
@@ -477,7 +507,7 @@ export const updateEmployeeKyc = async (req: AuthRequest, res: Response) => {
       select: { id: true, companyId: true, kycDetails: true },
     });
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
-    if (req.companyId && employee.companyId && employee.companyId !== req.companyId) {
+    if (!ownsCompany(req, employee.companyId)) {
       return res.status(403).json({ message: 'Access denied' });
     }
 
@@ -591,6 +621,11 @@ export const bulkImportEmployees = async (req: AuthRequest, res: Response) => {
           continue;
         }
         seenEmails.add(email);
+
+        if (parsed.role && !canAssignRole(req.userRole, parsed.role)) {
+          results.push({ row: rowNum, email, status: 'failed', message: `Not allowed to assign the ${parsed.role} role` });
+          continue;
+        }
 
         const existingUser = await prisma.user.findUnique({ where: { email } });
         if (existingUser) {

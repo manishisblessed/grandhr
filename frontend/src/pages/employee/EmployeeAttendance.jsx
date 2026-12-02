@@ -20,6 +20,9 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../..
 import { Button } from '../../components/ui/button';
 import { Badge } from '../../components/ui/badge';
 import { Skeleton } from '../../components/ui/skeleton';
+import { Input } from '../../components/ui/input';
+import { Label } from '../../components/ui/label';
+import { Textarea } from '../../components/ui/textarea';
 import { attendanceApi } from '../../api/attendance';
 import { cn, formatDateTime } from '../../lib/utils';
 import { onSwMessage } from '../../lib/pwa';
@@ -227,7 +230,103 @@ export default function EmployeeAttendance() {
           <Legend />
         </CardContent>
       </Card>
+
+      {/* Regularization (P4) */}
+      <RegularizationCard />
     </div>
+  );
+}
+
+const REG_STATUS_VARIANT = { PENDING: 'warning', APPROVED: 'success', REJECTED: 'destructive' };
+
+function RegularizationCard() {
+  const qc = useQueryClient();
+  const [form, setForm] = useState({ date: '', clockIn: '', clockOut: '', reason: '' });
+
+  const mine = useQuery({
+    queryKey: ['attendance', 'regularizations', 'mine'],
+    queryFn: () => attendanceApi.myRegularizations(),
+  });
+
+  const submit = useMutation({
+    mutationFn: () => {
+      const payload = { date: form.date, reason: form.reason };
+      if (form.clockIn) payload.clockIn = new Date(`${form.date}T${form.clockIn}`).toISOString();
+      if (form.clockOut) payload.clockOut = new Date(`${form.date}T${form.clockOut}`).toISOString();
+      return attendanceApi.requestRegularization(payload);
+    },
+    onSuccess: () => {
+      toast.success('Request sent to HR');
+      setForm({ date: '', clockIn: '', clockOut: '', reason: '' });
+      qc.invalidateQueries({ queryKey: ['attendance', 'regularizations', 'mine'] });
+    },
+    onError: (e) => toast.error(e?.response?.data?.message || 'Failed to submit request'),
+  });
+
+  const requests = mine.data?.requests || [];
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <TimerReset className="size-5 text-primary" /> Fix a missed punch
+        </CardTitle>
+        <CardDescription>
+          Forgot to clock in or out? Send the correct times to HR for approval.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!form.date) return toast.error('Pick the date to fix');
+            if (!form.clockIn && !form.clockOut) return toast.error('Give a corrected clock-in and/or clock-out time');
+            if (form.reason.trim().length < 3) return toast.error('Add a short reason');
+            submit.mutate();
+          }}
+          className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+        >
+          <div className="space-y-1.5">
+            <Label>Date</Label>
+            <Input type="date" max={new Date().toISOString().slice(0, 10)} value={form.date} onChange={(e) => setForm((s) => ({ ...s, date: e.target.value }))} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Clock in</Label>
+            <Input type="time" value={form.clockIn} onChange={(e) => setForm((s) => ({ ...s, clockIn: e.target.value }))} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Clock out</Label>
+            <Input type="time" value={form.clockOut} onChange={(e) => setForm((s) => ({ ...s, clockOut: e.target.value }))} />
+          </div>
+          <div className="space-y-1.5 lg:col-span-1">
+            <Label>Reason</Label>
+            <Input placeholder="e.g. client visit" value={form.reason} onChange={(e) => setForm((s) => ({ ...s, reason: e.target.value }))} />
+          </div>
+          <Button type="submit" disabled={submit.isPending}>
+            {submit.isPending ? 'Sending…' : 'Request fix'}
+          </Button>
+        </form>
+
+        {requests.length > 0 && (
+          <div>
+            <p className="text-sm font-medium mb-2">Your requests</p>
+            <ul className="space-y-1.5 text-sm">
+              {requests.slice(0, 8).map((r) => (
+                <li key={r.id} className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                  <span className="text-foreground">{new Date(r.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                  {r.clockIn ? <span>in {fmtTime(r.clockIn)}</span> : null}
+                  {r.clockOut ? <span>out {fmtTime(r.clockOut)}</span> : null}
+                  <Badge variant={REG_STATUS_VARIANT[r.status] || 'outline'}>{r.status}</Badge>
+                  {r.status === 'REJECTED' && r.rejectedReason ? (
+                    <span className="text-xs italic">— {r.rejectedReason}</span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

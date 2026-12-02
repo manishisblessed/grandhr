@@ -163,10 +163,9 @@ const CompanyOnboarding = () => {
         captchaToken: captchaToken || undefined,
       });
 
-      const { company, user, token } = response.data;
+      const { company, user } = response.data;
 
-      // Store auth tokens and update AuthContext
-      localStorage.setItem('hr_token', token);
+      // Session cookies are set by the server; cache profile + update context
       localStorage.setItem('hr_user', JSON.stringify(user));
       localStorage.setItem('hr_company', JSON.stringify(company));
       setUser(user);

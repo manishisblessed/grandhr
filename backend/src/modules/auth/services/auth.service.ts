@@ -1,9 +1,9 @@
-import { PrismaClient, User, UserRole, Permission } from '@prisma/client';
+import { User, UserRole, Permission } from '@prisma/client';
+import prisma from '../../../lib/prisma';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { env } from '../../../config/env';
 
-const prisma = new PrismaClient();
 
 export interface TokenPayload {
   userId: string;

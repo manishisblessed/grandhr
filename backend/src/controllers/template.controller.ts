@@ -5,7 +5,8 @@ import Handlebars from 'handlebars';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { sendDocumentEmail } from '../utils/email.util';
 import { uploadFile } from '../services/cloudinary.service';
-import prisma from '../lib/prisma';
+import prisma, { toNumber } from '../lib/prisma';
+import { companyWhere, ownsCompany } from '../utils/scope';
 
 // ----- Helpers -----
 
@@ -18,15 +19,23 @@ function detectMergeTags(html: string): string[] {
   return Array.from(tags);
 }
 
-async function getCompanyIdForUser(userId?: string): Promise<string | null> {
-  if (!userId) return null;
-  const user = await prisma.user.findUnique({ where: { id: userId } });
-  return user?.companyId ?? null;
+/**
+ * A template is usable by the caller if it is global (companyId null) or
+ * belongs to their company. Returns false for other tenants' templates.
+ */
+function canReadTemplate(req: AuthRequest, templateCompanyId: string | null): boolean {
+  if (templateCompanyId === null) return true;
+  return ownsCompany(req, templateCompanyId);
 }
 
-async function buildEmployeeMergeData(employeeId: string) {
-  const employee = await prisma.employee.findUnique({
-    where: { id: employeeId },
+/**
+ * Merge data for a template render. The employee lookup is tenant-scoped: it
+ * exposes name/contact/salary fields, so the caller must never be able to
+ * render against another company's employee.
+ */
+async function buildEmployeeMergeData(req: AuthRequest, employeeId: string) {
+  const employee = await prisma.employee.findFirst({
+    where: { id: employeeId, ...companyWhere(req) },
     include: { user: true, company: true, department: true, designation: true },
   });
   if (!employee) return null;
@@ -45,7 +54,7 @@ async function buildEmployeeMergeData(employeeId: string) {
       country: employee.country,
       designation: employee.designation?.name || '—',
       department: employee.department?.name || '—',
-      salary: employee.salary,
+      salary: toNumber(employee.salary),
       joiningDate: employee.joiningDate?.toISOString().slice(0, 10),
       employmentStatus: employee.employmentStatus,
     },
@@ -112,7 +121,7 @@ const previewSchema = z.object({
 
 export const listTemplates = async (req: AuthRequest, res: Response) => {
   try {
-    const companyId = await getCompanyIdForUser(req.userId);
+    const companyId = req.companyId ?? null;
     const { type, source, q } = req.query as Record<string, string>;
     const where: any = { isActive: true };
     if (companyId) where.OR = [{ companyId }, { companyId: null }];
@@ -135,9 +144,7 @@ export const getTemplate = async (req: AuthRequest, res: Response) => {
     if (!t) return res.status(404).json({ message: 'Template not found' });
     // A template is readable only if it is global (companyId null) or belongs to
     // the caller's company. Prevents reading another tenant's custom templates.
-    const companyId = await getCompanyIdForUser(req.userId);
-    const isSuperAdmin = req.userRole === 'SUPER_ADMIN' && !companyId;
-    if (!isSuperAdmin && t.companyId && t.companyId !== companyId) {
+    if (!canReadTemplate(req, t.companyId)) {
       return res.status(404).json({ message: 'Template not found' });
     }
     res.json({ template: t });
@@ -149,7 +156,7 @@ export const getTemplate = async (req: AuthRequest, res: Response) => {
 export const createTemplate = async (req: AuthRequest, res: Response) => {
   try {
     const data = createSchema.parse(req.body);
-    const companyId = await getCompanyIdForUser(req.userId);
+    const companyId = req.companyId ?? null;
     const detected = detectMergeTags(data.htmlBody);
     const created = await prisma.documentTemplate.create({
       data: {
@@ -172,6 +179,19 @@ export const createTemplate = async (req: AuthRequest, res: Response) => {
 export const updateTemplate = async (req: AuthRequest, res: Response) => {
   try {
     const data = updateSchema.parse(req.body);
+
+    const existing = await prisma.documentTemplate.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ message: 'Template not found' });
+    // Global built-in templates are editable only by the platform operator;
+    // company templates only by their own company.
+    if (existing.companyId === null) {
+      if (req.userRole !== 'SUPER_ADMIN') {
+        return res.status(403).json({ message: 'Built-in templates cannot be modified' });
+      }
+    } else if (!ownsCompany(req, existing.companyId)) {
+      return res.status(404).json({ message: 'Template not found' });
+    }
+
     const patch: any = { ...data };
     if (data.htmlBody) patch.mergeTags = detectMergeTags(data.htmlBody);
     const updated = await prisma.documentTemplate.update({
@@ -189,6 +209,16 @@ export const updateTemplate = async (req: AuthRequest, res: Response) => {
 
 export const deleteTemplate = async (req: AuthRequest, res: Response) => {
   try {
+    const existing = await prisma.documentTemplate.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ message: 'Template not found' });
+    if (existing.companyId === null) {
+      if (req.userRole !== 'SUPER_ADMIN') {
+        return res.status(403).json({ message: 'Built-in templates cannot be deleted' });
+      }
+    } else if (!ownsCompany(req, existing.companyId)) {
+      return res.status(404).json({ message: 'Template not found' });
+    }
+
     await prisma.documentTemplate.update({
       where: { id: req.params.id },
       data: { isActive: false },
@@ -245,11 +275,17 @@ export const previewTemplate = async (req: AuthRequest, res: Response) => {
     const { employeeId, data } = previewSchema.parse(req.body);
     const t = await prisma.documentTemplate.findUnique({ where: { id: req.params.id } });
     if (!t) return res.status(404).json({ message: 'Template not found' });
+    if (!canReadTemplate(req, t.companyId)) {
+      return res.status(404).json({ message: 'Template not found' });
+    }
 
     let mergeData = data || {};
     if (employeeId) {
-      const built = await buildEmployeeMergeData(employeeId);
-      if (built) mergeData = { ...built, ...(data || {}) };
+      const built = await buildEmployeeMergeData(req, employeeId);
+      if (!built) {
+        return res.status(404).json({ message: 'Employee not found' });
+      }
+      mergeData = { ...built, ...(data || {}) };
     }
     const rendered = renderHandlebars(t.htmlBody, mergeData);
     res.json({ html: rendered, data: mergeData });
@@ -270,8 +306,11 @@ export const sendTemplate = async (req: AuthRequest, res: Response) => {
     const payload = sendSchema.parse(req.body);
     const t = await prisma.documentTemplate.findUnique({ where: { id: req.params.id } });
     if (!t) return res.status(404).json({ message: 'Template not found' });
+    if (!canReadTemplate(req, t.companyId)) {
+      return res.status(404).json({ message: 'Template not found' });
+    }
 
-    const companyId = await getCompanyIdForUser(req.userId);
+    const companyId = req.companyId ?? null;
     const userId = req.userId!;
     const subject = payload.emailSubject || t.emailSubject || `${t.name} from GrandHR`;
     const intro = payload.emailMessage || t.emailIntro || 'Please find your document attached below.';
@@ -280,7 +319,7 @@ export const sendTemplate = async (req: AuthRequest, res: Response) => {
 
     for (const employeeId of payload.employeeIds) {
       try {
-        const built = await buildEmployeeMergeData(employeeId);
+        const built = await buildEmployeeMergeData(req, employeeId);
         if (!built) {
           results.push({ employeeId, ok: false, error: 'Employee not found' });
           continue;

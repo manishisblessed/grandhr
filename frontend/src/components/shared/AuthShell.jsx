@@ -1,8 +1,29 @@
-import React from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Sparkles, ShieldCheck, Users, FileText } from 'lucide-react';
-import { Background3D, MeshGradient } from './BackgroundFX';
+import { MeshGradient } from './MeshGradient';
+
+// The decorative 3D background pulls the ~800KB three.js vendor chunk; load it
+// lazily after the login form has painted, and only where it's shown (lg+).
+const Background3D = lazy(() =>
+  import('./BackgroundFX').then((m) => ({ default: m.Background3D }))
+);
+
+function useDeferred3D(enabled) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!enabled || typeof window === 'undefined') return;
+    if (!window.matchMedia('(min-width: 1024px)').matches) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const idle = window.requestIdleCallback || ((cb) => setTimeout(cb, 1200));
+    const handle = idle(() => setReady(true));
+    return () => {
+      (window.cancelIdleCallback || clearTimeout)(handle);
+    };
+  }, [enabled]);
+  return ready;
+}
 
 const features = [
   { icon: Users, title: 'Manage your workforce', desc: 'Onboarding, hierarchy, attendance, leaves — one place.' },
@@ -20,13 +41,18 @@ const features = [
  *   variant          — 'default' (3D + mesh) | 'minimal' (mesh only, lighter)
  */
 export function AuthShell({ title, subtitle, children, showFeatures = true, variant = 'default' }) {
+  const show3D = useDeferred3D(variant === 'default');
   return (
     <div className="relative min-h-screen w-full overflow-hidden bg-background text-foreground">
       <MeshGradient />
       <div className="grid min-h-screen lg:grid-cols-2">
         {/* Visual side */}
         <div className="relative hidden lg:flex flex-col justify-between p-12 overflow-hidden border-r border-border/50">
-          {variant === 'default' && <Background3D />}
+          {show3D && (
+            <Suspense fallback={null}>
+              <Background3D />
+            </Suspense>
+          )}
           <div className="absolute inset-0 bg-gradient-to-b from-background/0 via-background/0 to-background/40 -z-10" />
 
           <div className="relative z-10 flex items-center gap-3">

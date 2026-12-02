@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import prisma from '../lib/prisma';
+import { companyWhere, employeeCompanyWhere } from '../utils/scope';
+import { DEFAULT_TIMEZONE, dayWindowInTz } from '../utils/time';
 
 export const getAdminDashboard = async (req: AuthRequest, res: Response) => {
   try {
@@ -8,8 +10,15 @@ export const getAdminDashboard = async (req: AuthRequest, res: Response) => {
     const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
     const startOfYear = new Date(today.getFullYear(), 0, 1);
 
-    const companyFilter = req.companyId ? { companyId: req.companyId } : {};
-    const employeeRelationFilter = req.companyId ? { employee: { companyId: req.companyId } } : {};
+    const companyFilter = companyWhere(req);
+    const employeeRelationFilter = employeeCompanyWhere(req);
+
+    // "Today" is the company-local day. Attendance rows are stored at local
+    // midnight, so an equality match against `new Date()` never hits.
+    const company = req.companyId
+      ? await prisma.company.findUnique({ where: { id: req.companyId }, select: { timezone: true } })
+      : null;
+    const todayWindow = dayWindowInTz(today, company?.timezone || DEFAULT_TIMEZONE);
 
     const [
       totalEmployees,
@@ -24,7 +33,7 @@ export const getAdminDashboard = async (req: AuthRequest, res: Response) => {
       prisma.leave.count({ where: { status: 'PENDING', ...employeeRelationFilter } }),
       prisma.attendance.count({
         where: {
-          date: today,
+          date: { gte: todayWindow.start, lt: todayWindow.end },
           status: { in: ['PRESENT', 'LATE', 'HALF_DAY'] },
           ...employeeRelationFilter,
         },

@@ -4,6 +4,11 @@ import { AutomationService } from './automation.service';
 /**
  * Job Scheduler Service - Runs automation jobs based on schedule
  */
+
+// Arbitrary but stable app-wide key for the Postgres advisory lock that
+// serializes scheduler ticks across pm2 instances / multiple nodes.
+const SCHEDULER_LOCK_KEY = 772001;
+
 export class SchedulerService {
   private static intervalId: NodeJS.Timeout | null = null;
 
@@ -88,7 +93,31 @@ export class SchedulerService {
       }
 
       const now = new Date();
-      
+
+      // Cluster safety: only one process may run a tick at a time. The
+      // advisory lock is transaction-scoped (pg_try_advisory_xact_lock), so it
+      // is taken and released on the same pooled connection and can never leak
+      // — if another pm2 instance holds it, this tick simply skips.
+      await prisma.$transaction(
+        async (tx) => {
+          const rows = await tx.$queryRaw<{ locked: boolean }[]>`
+            SELECT pg_try_advisory_xact_lock(${SCHEDULER_LOCK_KEY}) AS locked
+          `;
+          if (!rows[0]?.locked) {
+            return; // another instance is running this tick
+          }
+          await SchedulerService.runDueJobs(now);
+        },
+        { timeout: 10 * 60_000 },
+      );
+    } catch (error) {
+      console.error('Scheduler error:', error);
+    }
+  }
+
+  /** Executes every due job. Caller holds the cluster-wide advisory lock. */
+  private static async runDueJobs(now: Date) {
+    {
       // Find jobs that are due to run
       const jobs = await prisma.automationJob.findMany({
         where: {
@@ -102,6 +131,16 @@ export class SchedulerService {
 
       for (const job of jobs) {
         try {
+          // A job without a company would act on every tenant; never run it.
+          if (!job.companyId) {
+            console.warn(`⏭️ Skipping company-less automation job: ${job.name} (${job.id})`);
+            await prisma.automationJob.update({
+              where: { id: job.id },
+              data: { isActive: false, status: 'FAILED', error: 'Job has no company; recreate it.' },
+            });
+            continue;
+          }
+
           console.log(`🚀 Running automation job: ${job.name} (${job.type})`);
 
           // Update status to running
@@ -167,12 +206,6 @@ export class SchedulerService {
             },
           });
         }
-      }
-    } catch (error: any) {
-      // Only log non-connection errors to avoid spam
-      if (!error.message?.includes("Can't reach database server") && 
-          !error.message?.includes("P1001")) {
-        console.error('Error in scheduler:', error);
       }
     }
   }

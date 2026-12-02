@@ -16,6 +16,7 @@ export const WHATSAPP_URL = SUPPORT_WHATSAPP ? `https://wa.me/${SUPPORT_WHATSAPP
 export const WHATSAPP_MESSAGE = 'Hi GrandHR Support! I need help with my account.';
 
 export const TOKEN_KEY = 'grandhr_token';
+export const REFRESH_TOKEN_KEY = 'grandhr_refresh_token';
 export const USER_KEY = 'grandhr_user';
 export const CONSENT_KEY = 'grandhr_consent_v1';
 export const APP_LOCK_KEY = 'grandhr_app_lock_enabled';

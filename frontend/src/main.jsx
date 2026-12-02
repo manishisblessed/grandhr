@@ -13,6 +13,7 @@ import { TooltipProvider } from './components/ui/tooltip';
 import { Toaster } from './components/ui/sonner';
 
 import RoleRoute, { FullPageLoader } from './components/shared/RoleRoute';
+import { PageTitle } from './components/shared/PageTitle';
 import { AdminShell } from './components/shared/AdminShell';
 import { EmployeeShell } from './components/shared/EmployeeShell';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
@@ -27,8 +28,6 @@ import AppLayout from './components/AppLayout';
 import WhatsAppWidget from './components/WhatsAppWidget';
 
 // Lazy — split so the landing page never waits on these.
-const Landing = lazy(() => import('./components/Landing'));
-
 const AdminDashboardNew = lazy(() => import('./pages/admin/AdminDashboardNew'));
 const TemplateStudio = lazy(() => import('./pages/admin/TemplateStudio'));
 const EmailStudio = lazy(() => import('./pages/admin/EmailStudio'));
@@ -39,6 +38,10 @@ const HRPayroll = lazy(() => import('./pages/admin/HRPayroll'));
 const HRReports = lazy(() => import('./pages/admin/HRReports'));
 const SecuritySettings = lazy(() => import('./pages/admin/SecuritySettings'));
 const MobileAppPage = lazy(() => import('./pages/shared/MobileAppPage'));
+const Organization = lazy(() => import('./pages/admin/Organization'));
+const Recruitment = lazy(() => import('./pages/admin/Recruitment'));
+const StatutorySettings = lazy(() => import('./pages/admin/StatutorySettings'));
+const OrgChartPage = lazy(() => import('./pages/shared/OrgChartPage'));
 
 const EmployeeDashboardNew = lazy(() => import('./pages/employee/EmployeeDashboardNew'));
 const EmployeeIdCard = lazy(() => import('./pages/employee/EmployeeIdCard'));
@@ -57,14 +60,8 @@ const RelievingLetter = lazy(() => import('./components/RelievingLetter'));
 const TerminationLetter = lazy(() => import('./components/TerminationLetter'));
 const WarningLetter = lazy(() => import('./components/WarningLetter'));
 const ExperienceLetter = lazy(() => import('./components/ExperienceLetter'));
-const Hierarchy = lazy(() => import('./components/Hierarchy'));
-const Register = lazy(() => import('./components/Register'));
-const HRRegister = lazy(() => import('./components/HRRegister'));
+const RegisterClosed = lazy(() => import('./pages/auth/RegisterClosed'));
 const CompanyOnboarding = lazy(() => import('./components/CompanyOnboarding'));
-const Employees = lazy(() => import('./components/Employees'));
-const Leaves = lazy(() => import('./components/Leaves'));
-const Attendance = lazy(() => import('./components/Attendance'));
-const Payroll = lazy(() => import('./components/Payroll'));
 const Automation = lazy(() => import('./components/Automation'));
 const Support = lazy(() => import('./components/Support'));
 const HelpCenter = lazy(() => import('./components/HelpCenter'));
@@ -78,9 +75,11 @@ const About = lazy(() => import('./components/About'));
 const Contact = lazy(() => import('./components/Contact'));
 const NotificationsPage = lazy(() => import('./components/NotificationsPage'));
 const SuperAdminDashboard = lazy(() => import('./components/SuperAdminDashboard'));
+const AccountDeletion = lazy(() => import('./components/AccountDeletion'));
 const ForgotPassword = lazy(() => import('./components/ForgotPassword'));
 const ForgotUsername = lazy(() => import('./components/ForgotUsername'));
 const ResetPassword = lazy(() => import('./components/ResetPassword'));
+const Trust = lazy(() => import('./components/Trust'));
 
 initSentry();
 registerServiceWorker();
@@ -96,17 +95,17 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <NotificationProvider>
               <TooltipProvider delayDuration={150}>
                 <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+                  <PageTitle />
                   <Suspense fallback={<FullPageLoader label="Loading…" />}>
                     <Routes>
                       {/* Landing */}
                       <Route path="/" element={<LandingNew />} />
-                      <Route path="/legacy" element={<Landing />} />
 
                       {/* Auth pages */}
                       <Route path="/login" element={<EmployeeLoginNew />} />
-                      <Route path="/register" element={<Register />} />
+                      <Route path="/register" element={<RegisterClosed />} />
                       <Route path="/hr/login" element={<HRLoginNew />} />
-                      <Route path="/hr/register" element={<HRRegister />} />
+                      <Route path="/hr/register" element={<Navigate to="/hr/company-onboarding" replace />} />
                       <Route path="/hr/company-onboarding" element={<CompanyOnboarding />} />
                       <Route path="/forgot-password" element={<ForgotPassword />} />
                       <Route path="/forgot-username" element={<ForgotUsername />} />
@@ -123,13 +122,13 @@ ReactDOM.createRoot(document.getElementById('root')).render(
                       >
                         <Route path="/hr/dashboard" element={<AdminDashboardNew />} />
                         <Route path="/hr/employees" element={<HRTeam />} />
-                        <Route path="/hr/employees/legacy" element={<Employees />} />
+                        <Route path="/hr/recruitment" element={<Recruitment />} />
+                        <Route path="/hr/organization" element={<Organization />} />
+                        <Route path="/hr/org-chart" element={<OrgChartPage />} />
+                        <Route path="/hr/statutory" element={<StatutorySettings />} />
                         <Route path="/hr/leaves" element={<HRLeavesQueue />} />
-                        <Route path="/hr/leaves/legacy" element={<Leaves />} />
                         <Route path="/hr/attendance" element={<HRAttendance />} />
-                        <Route path="/hr/attendance/legacy" element={<Attendance />} />
                         <Route path="/hr/payroll" element={<HRPayroll />} />
-                        <Route path="/hr/payroll/legacy" element={<Payroll />} />
                         <Route path="/hr/reports" element={<HRReports />} />
                         <Route path="/hr/security" element={<SecuritySettings />} />
                         <Route path="/hr/mobile-app" element={<MobileAppPage />} />
@@ -167,6 +166,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
                         <Route path="/employee/leaves" element={<EmployeeLeaves />} />
                         <Route path="/employee/salary" element={<EmployeeSalary />} />
                         <Route path="/employee/mobile-app" element={<MobileAppPage />} />
+                        <Route path="/employee/org-chart" element={<OrgChartPage />} />
                       </Route>
 
                       {/* Super-admin still uses its own page */}
@@ -191,7 +191,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(
 
                       {/* Other pages still under AppLayout */}
                       <Route element={<AppLayout />}>
-                        <Route path="/hierarchy" element={<RoleRoute><Hierarchy /></RoleRoute>} />
+                        {/* /hierarchy removed for pilot: the page was a
+                            localStorage-only demo seeded with real people's
+                            data. A server-backed org chart ships in P4. */}
                         <Route path="/solutions" element={<Solutions />} />
                         <Route path="/features" element={<Features />} />
                         <Route path="/pricing" element={<Pricing />} />
@@ -200,6 +202,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(
                         <Route path="/help-center" element={<HelpCenter />} />
                         <Route path="/privacy-policy" element={<PrivacyPolicy />} />
                         <Route path="/terms-of-service" element={<TermsOfService />} />
+                        {/* Short URLs referenced by the mobile app + store listings */}
+                        <Route path="/terms" element={<Navigate to="/terms-of-service" replace />} />
+                        <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />
+                        <Route path="/account-deletion" element={<AccountDeletion />} />
+                        <Route path="/trust" element={<Trust />} />
                         <Route path="/resources" element={<Resources />} />
                       </Route>
 

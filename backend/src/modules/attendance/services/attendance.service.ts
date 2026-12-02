@@ -1,6 +1,13 @@
-import { PrismaClient, AttendanceStatus } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { AttendanceStatus } from '@prisma/client';
+import prisma from '../../../lib/prisma';
+import {
+  DEFAULT_TIMEZONE,
+  dayWindowInTz,
+  startOfDayInTz,
+  shiftInstant,
+  monthWindowInTz,
+  daysInMonth,
+} from '../../../utils/time';
 
 export interface AttendanceRuleResult {
   isLate: boolean;
@@ -10,7 +17,17 @@ export interface AttendanceRuleResult {
   status: AttendanceStatus;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 export class AttendanceService {
+  /** The timezone all of this employee's calendar-day math happens in. */
+  static async employeeTimezone(employeeId: string): Promise<string> {
+    const employee = await prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { company: { select: { timezone: true } } },
+    });
+    return employee?.company?.timezone || DEFAULT_TIMEZONE;
+  }
   /**
    * Calculate hours worked
    */
@@ -35,7 +52,7 @@ export class AttendanceService {
   ): Promise<AttendanceRuleResult> {
     const employee = await prisma.employee.findUnique({
       where: { id: employeeId },
-      include: { shift: true },
+      include: { shift: true, company: { select: { timezone: true } } },
     });
 
     if (!employee) {
@@ -57,30 +74,26 @@ export class AttendanceService {
       };
     }
 
-    // Parse shift times
-    const [startHour, startMinute] = shift.startTime.split(':').map(Number);
-    const [endHour, endMinute] = shift.endTime.split(':').map(Number);
+    // Shift boundaries as real instants on the company-local day of the punch.
+    // Anchoring to server-local wall time (setHours) would shift every
+    // boundary by the host's UTC offset difference.
+    const tz = employee.company?.timezone || DEFAULT_TIMEZONE;
+    const shiftStart = shiftInstant(clockIn, shift.startTime, tz);
+    const shiftEnd = shiftInstant(clockOut || clockIn, shift.endTime, tz);
 
-    const shiftStart = new Date(clockIn);
-    shiftStart.setHours(startHour, startMinute, 0, 0);
-
-    const shiftEnd = clockOut ? new Date(clockOut) : new Date();
-    shiftEnd.setHours(endHour, endMinute, 0, 0);
-
-    // Check late arrival
+    // Check late arrival. Late is simply "after start + grace": an upper bound
+    // here would mark very late arrivals as on time.
     const clockInTime = clockIn.getTime();
     const shiftStartTime = shiftStart.getTime();
     const gracePeriodMs = shift.gracePeriod * 60 * 1000;
-    const lateThresholdMs = shift.lateThreshold * 60 * 1000;
 
-    const isLate =
-      clockInTime > shiftStartTime + gracePeriodMs &&
-      clockInTime <= shiftStartTime + lateThresholdMs;
+    const isLate = clockInTime > shiftStartTime + gracePeriodMs;
     const lateMinutes = isLate
       ? Math.floor((clockInTime - shiftStartTime - gracePeriodMs) / (60 * 1000))
       : 0;
 
-    // Check early departure
+    // Check early departure. Same principle: leaving earlier than the
+    // threshold is always an early departure, with no lower bound.
     let isEarlyDeparture = false;
     let earlyMinutes = 0;
 
@@ -89,9 +102,7 @@ export class AttendanceService {
       const shiftEndTime = shiftEnd.getTime();
       const earlyThresholdMs = shift.earlyThreshold * 60 * 1000;
 
-      isEarlyDeparture =
-        clockOutTime < shiftEndTime - earlyThresholdMs &&
-        clockOutTime >= shiftEndTime - (earlyThresholdMs * 2);
+      isEarlyDeparture = clockOutTime < shiftEndTime - earlyThresholdMs;
       earlyMinutes = isEarlyDeparture
         ? Math.floor((shiftEndTime - clockOutTime - earlyThresholdMs) / (60 * 1000))
         : 0;
@@ -122,31 +133,32 @@ export class AttendanceService {
     date: Date = new Date(),
     notes?: string
   ) {
-    const today = new Date(date);
-    today.setHours(0, 0, 0, 0);
+    // Get employee shift + timezone
+    const employee = await prisma.employee.findUnique({
+      where: { id: employeeId },
+      include: { shift: true, company: { select: { timezone: true } } },
+    });
 
-    // Check if already punched in
-    const existing = await prisma.attendance.findUnique({
+    if (!employee) {
+      throw new Error('Employee not found');
+    }
+
+    const tz = employee.company?.timezone || DEFAULT_TIMEZONE;
+    // The row key is company-local midnight. The duplicate check uses the
+    // whole local-day window so rows written before timezone-aware bucketing
+    // (keyed at server-local midnight) are still matched.
+    const today = startOfDayInTz(date, tz);
+    const window = dayWindowInTz(date, tz);
+
+    const existing = await prisma.attendance.findFirst({
       where: {
-        employeeId_date: {
-          employeeId,
-          date: today,
-        },
+        employeeId,
+        date: { gte: window.start, lt: window.end },
       },
     });
 
     if (existing && existing.clockIn) {
       throw new Error('Already punched in today');
-    }
-
-    // Get employee shift
-    const employee = await prisma.employee.findUnique({
-      where: { id: employeeId },
-      include: { shift: true },
-    });
-
-    if (!employee) {
-      throw new Error('Employee not found');
     }
 
     const clockInTime = new Date();
@@ -158,32 +170,30 @@ export class AttendanceService {
     );
 
     // Create or update attendance
-    const attendance = await prisma.attendance.upsert({
-      where: {
-        employeeId_date: {
-          employeeId,
-          date: today,
-        },
-      },
-      update: {
-        clockIn: clockInTime,
-        shiftId: employee.shiftId,
-        status: rules.status,
-        isLate: rules.isLate,
-        lateMinutes: rules.lateMinutes,
-        notes,
-      },
-      create: {
-        employeeId,
-        date: today,
-        clockIn: clockInTime,
-        shiftId: employee.shiftId,
-        status: rules.status,
-        isLate: rules.isLate,
-        lateMinutes: rules.lateMinutes,
-        notes,
-      },
-    });
+    const attendance = existing
+      ? await prisma.attendance.update({
+          where: { id: existing.id },
+          data: {
+            clockIn: clockInTime,
+            shiftId: employee.shiftId,
+            status: rules.status,
+            isLate: rules.isLate,
+            lateMinutes: rules.lateMinutes,
+            notes,
+          },
+        })
+      : await prisma.attendance.create({
+          data: {
+            employeeId,
+            date: today,
+            clockIn: clockInTime,
+            shiftId: employee.shiftId,
+            status: rules.status,
+            isLate: rules.isLate,
+            lateMinutes: rules.lateMinutes,
+            notes,
+          },
+        });
 
     return attendance;
   }
@@ -197,15 +207,13 @@ export class AttendanceService {
     date: Date = new Date(),
     notes?: string
   ) {
-    const today = new Date(date);
-    today.setHours(0, 0, 0, 0);
+    const tz = await this.employeeTimezone(employeeId);
+    const window = dayWindowInTz(date, tz);
 
-    const attendance = await prisma.attendance.findUnique({
+    const attendance = await prisma.attendance.findFirst({
       where: {
-        employeeId_date: {
-          employeeId,
-          date: today,
-        },
+        employeeId,
+        date: { gte: window.start, lt: window.end },
       },
     });
 
@@ -262,24 +270,20 @@ export class AttendanceService {
     month: number,
     year: number
   ) {
-    const startDate = new Date(year, month - 1, 1);
-    const endDate = new Date(year, month, 0);
+    const tz = await this.employeeTimezone(employeeId);
+    const window = monthWindowInTz(year, month, tz);
 
     const attendances = await prisma.attendance.findMany({
       where: {
         employeeId,
-        date: {
-          gte: startDate,
-          lte: endDate,
-        },
+        date: { gte: window.start, lt: window.end },
       },
     });
 
-    const totalDays = endDate.getDate();
+    const totalDays = daysInMonth(year, month);
     const presentDays = attendances.filter(
       (a) => a.status === AttendanceStatus.PRESENT
     ).length;
-    const absentDays = totalDays - presentDays;
     const leaveDays = attendances.filter(
       (a) => a.status === AttendanceStatus.ON_LEAVE
     ).length;
@@ -290,6 +294,17 @@ export class AttendanceService {
       0
     );
 
+    // Unpaid days (calendar-day payroll basis): only HR-marked ABSENT records
+    // and approved Loss-of-Pay leave deduct. Weekends, holidays, approved paid
+    // leave and days with no punch record are paid — a missed punch must never
+    // silently cut salary.
+    const absentDays = attendances.filter(
+      (a) => a.status === AttendanceStatus.ABSENT
+    ).length;
+    const lopDays = await this.approvedLopDaysInMonth(employeeId, month, year);
+    const unpaidDays = Math.min(totalDays, absentDays + lopDays);
+    const payableDays = Math.max(0, totalDays - unpaidDays);
+
     // Find or create summary
     const existing = await prisma.attendanceSummary.findFirst({
       where: {
@@ -299,35 +314,61 @@ export class AttendanceService {
       },
     });
 
+    const data = {
+      totalDays,
+      presentDays,
+      absentDays,
+      leaveDays,
+      lateCount,
+      earlyCount,
+      totalHours,
+      payableDays,
+      unpaidDays,
+    };
+
     const summary = existing
       ? await prisma.attendanceSummary.update({
           where: { id: existing.id },
-          data: {
-            totalDays,
-            presentDays,
-            absentDays,
-            leaveDays,
-            lateCount,
-            earlyCount,
-            totalHours,
-          },
+          data,
         })
       : await prisma.attendanceSummary.create({
-          data: {
-            employeeId,
-            month,
-            year,
-            totalDays,
-            presentDays,
-            absentDays,
-            leaveDays,
-            lateCount,
-            earlyCount,
-            totalHours,
-          },
+          data: { employeeId, month, year, ...data },
         });
 
     return summary;
+  }
+
+  /**
+   * Calendar days of APPROVED Loss-of-Pay leave that fall inside the given
+   * month. Leave dates are date-only values, so the overlap is counted on
+   * UTC calendar days.
+   */
+  static async approvedLopDaysInMonth(
+    employeeId: string,
+    month: number,
+    year: number
+  ): Promise<number> {
+    const monthStart = new Date(Date.UTC(year, month - 1, 1));
+    const monthEnd = new Date(Date.UTC(year, month - 1, daysInMonth(year, month)));
+
+    const lopLeaves = await prisma.leave.findMany({
+      where: {
+        employeeId,
+        type: 'LOP',
+        status: 'APPROVED',
+        startDate: { lte: monthEnd },
+        endDate: { gte: monthStart },
+      },
+      select: { startDate: true, endDate: true },
+    });
+
+    let days = 0;
+    for (const leave of lopLeaves) {
+      const from = Math.max(leave.startDate.getTime(), monthStart.getTime());
+      const to = Math.min(leave.endDate.getTime(), monthEnd.getTime());
+      if (to >= from) days += Math.floor((to - from) / DAY_MS) + 1;
+    }
+    return Math.min(days, daysInMonth(year, month));
   }
 
   /**

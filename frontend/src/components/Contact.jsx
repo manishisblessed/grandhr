@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import api from '../api/client';
 
 const Contact = () => {
   const [formData, setFormData] = useState({
@@ -7,12 +8,26 @@ const Contact = () => {
     phone: '',
     message: ''
   });
+  const [status, setStatus] = useState({ state: 'idle', message: '' });
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    // Handle form submission
-    alert('Thank you for your message! We will get back to you soon.');
-    setFormData({ name: '', email: '', phone: '', message: '' });
+    setStatus({ state: 'sending', message: '' });
+    try {
+      const res = await api.post('/support/contact', formData);
+      setStatus({
+        state: 'sent',
+        message: res?.data?.message || 'Thanks! We received your message and will get back to you soon.',
+      });
+      setFormData({ name: '', email: '', phone: '', message: '' });
+    } catch (err) {
+      setStatus({
+        state: 'error',
+        message:
+          err?.response?.data?.message ||
+          'We could not send your message right now. Please email support@grandhr.in directly.',
+      });
+    }
   };
 
   const handleChange = (e) => {
@@ -44,10 +59,10 @@ const Contact = () => {
                 <h3 className="text-2xl font-bold text-gray-800 mb-3">Email Support</h3>
                 <p className="text-gray-600 mb-4">Get help via email</p>
                 <a 
-                  href="mailto:support@grandhr.com" 
+                  href="mailto:support@grandhr.in" 
                   className="text-accent-600 hover:text-accent-700 font-semibold"
                 >
-                  support@grandhr.com
+                  support@grandhr.in
                 </a>
               </div>
               <div className="bg-gradient-to-br from-slate-50 to-white rounded-xl p-8 border border-slate-200">
@@ -119,11 +134,22 @@ const Contact = () => {
                       required
                     ></textarea>
                   </div>
+                  {status.state === 'sent' && (
+                    <p className="text-sm text-green-700 bg-green-50 border border-green-200 rounded-lg px-4 py-3">
+                      {status.message}
+                    </p>
+                  )}
+                  {status.state === 'error' && (
+                    <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
+                      {status.message}
+                    </p>
+                  )}
                   <button
                     type="submit"
-                    className="w-full px-6 py-3 bg-accent-600 text-white rounded-lg font-semibold hover:bg-accent-700 transition-colors"
+                    disabled={status.state === 'sending'}
+                    className="w-full px-6 py-3 bg-accent-600 text-white rounded-lg font-semibold hover:bg-accent-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    Send Message
+                    {status.state === 'sending' ? 'Sending…' : 'Send Message'}
                   </button>
                 </form>
               </div>

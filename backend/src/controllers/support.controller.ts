@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
+import { companyWhere, ownsCompany } from '../utils/scope';
 
 const createTicketSchema = z.object({
   title: z.string().min(1),
@@ -32,9 +33,7 @@ export const getTickets = async (req: AuthRequest, res: Response) => {
     
     const tickets = await prisma.supportTicket.findMany({
       where: {
-        ...(isAdmin
-          ? { companyId: user.companyId || undefined }
-          : { userId }),
+        ...(isAdmin ? companyWhere(req) : { userId }),
       },
       include: {
         user: {
@@ -199,9 +198,10 @@ export const getTicket = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Ticket not found' });
     }
 
-    // Company ownership check
-    if (req.companyId && ticket.companyId !== req.companyId) {
-      return res.status(403).json({ message: 'Access denied' });
+    // Company ownership check (the ticket's creator keeps access to legacy
+    // tickets that predate company scoping).
+    if (!ownsCompany(req, ticket.companyId) && ticket.userId !== userId) {
+      return res.status(404).json({ message: 'Ticket not found' });
     }
 
     // Check access
@@ -239,6 +239,11 @@ export const replyTicket = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Ticket not found' });
     }
 
+    // A reply must stay inside the ticket's tenant.
+    if (!ownsCompany(req, ticket.companyId) && ticket.userId !== userId) {
+      return res.status(404).json({ message: 'Ticket not found' });
+    }
+
     // Check access
     const isAdmin = ['COMPANY_ADMIN', 'HR'].includes(user.role);
     if (!isAdmin && ticket.userId !== userId) {
@@ -250,7 +255,9 @@ export const replyTicket = async (req: AuthRequest, res: Response) => {
         ticketId: id,
         userId,
         message: data.message,
-        isInternal: data.isInternal || false,
+        // Only staff can mark a reply internal; internal notes from ticket
+        // creators would otherwise be echoed back to them.
+        isInternal: isAdmin ? data.isInternal || false : false,
       },
       include: {
         user: {
@@ -317,8 +324,8 @@ export const updateTicketStatus = async (req: AuthRequest, res: Response) => {
     if (!existingTicket) {
       return res.status(404).json({ message: 'Ticket not found' });
     }
-    if (req.companyId && existingTicket.companyId !== req.companyId) {
-      return res.status(403).json({ message: 'Access denied' });
+    if (!ownsCompany(req, existingTicket.companyId)) {
+      return res.status(404).json({ message: 'Ticket not found' });
     }
 
     const updateData: any = { status };
@@ -364,3 +371,62 @@ export const updateTicketStatus = async (req: AuthRequest, res: Response) => {
   }
 };
 
+
+// ---------------------------------------------------------------------------
+// Public contact form (landing page) — no auth. Sends the inquiry to the
+// support inbox with reply-to set to the visitor, so support can answer
+// directly. Rate-limited at the route (sensitiveLimiter).
+// ---------------------------------------------------------------------------
+
+const contactFormSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  email: z.string().trim().email().max(254),
+  phone: z.string().trim().max(30).optional().or(z.literal('')),
+  message: z.string().trim().min(1).max(5000),
+});
+
+const escapeHtml = (s: string) =>
+  s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+export const submitContactForm = async (req: AuthRequest, res: Response) => {
+  try {
+    const parsed = contactFormSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Please provide your name, a valid email, and a message.' });
+    }
+    const { name, email, phone, message } = parsed.data;
+
+    const { env } = await import('../config/env');
+    const { sendEmail } = await import('../utils/email.util');
+    const inbox = process.env.SUPPORT_EMAIL || env.SMTP.from || env.SMTP.user;
+    if (!inbox) {
+      return res.status(503).json({
+        message: 'Contact form is temporarily unavailable. Please email us directly.',
+      });
+    }
+
+    const html = `
+      <p><strong>New contact form submission</strong></p>
+      <p><strong>Name:</strong> ${escapeHtml(name)}<br/>
+      <strong>Email:</strong> ${escapeHtml(email)}<br/>
+      <strong>Phone:</strong> ${escapeHtml(phone || '-')}</p>
+      <p style="white-space:pre-wrap">${escapeHtml(message)}</p>
+    `;
+    // Strip control characters so visitor input can't tamper with headers.
+    const safeName = name.replace(/[\r\n\t]+/g, ' ').slice(0, 80);
+    const result = await sendEmail(inbox, `Contact form: ${safeName}`, html);
+    if (!result.success) {
+      return res.status(502).json({
+        message: 'We could not send your message right now. Please email us directly.',
+      });
+    }
+
+    res.json({ message: 'Thanks! We received your message and will get back to you soon.' });
+  } catch (error: any) {
+    res.status(500).json({ message: 'Failed to submit the contact form' });
+  }
+};

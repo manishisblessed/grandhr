@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 
 import { formatDate } from '../utils/pdfUtils';
 import { jsPDF } from 'jspdf';
@@ -550,7 +551,7 @@ const ExperienceLetter = () => {
           {previewVisible ? (
             <div className="card shadow-2xl">
               <h2 className="section-title mb-4">Preview</h2>
-              <div className="preview-content bg-white p-6 rounded-lg border-2 border-gray-200 max-h-[calc(100vh-200px)] overflow-y-auto" dangerouslySetInnerHTML={{ __html: previewContent }} />
+              <div className="preview-content bg-white p-6 rounded-lg border-2 border-gray-200 max-h-[calc(100vh-200px)] overflow-y-auto" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(previewContent || '') }} />
               <div className="flex flex-col sm:flex-row gap-3 mt-4">
                 <button type="button" className="btn-primary flex-1" onClick={downloadPDF}>Download PDF</button>
                 <button type="button" className="btn-secondary flex-1" onClick={() => setPreviewVisible(false)}>Close</button>

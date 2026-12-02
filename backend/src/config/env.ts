@@ -12,6 +12,9 @@ const stringList = z
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(5000),
+  // Bind address. Production default is loopback: nginx terminates TLS and
+  // proxies to us, so the Node process must not be reachable from outside.
+  HOST: z.string().optional(),
 
   // ---- Database ----
   DATABASE_URL: z
@@ -73,6 +76,11 @@ const envSchema = z.object({
   // ---- Razorpay ----
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+
+  // ---- WhatsApp Cloud API (Meta) — optional notification channel ----
+  WHATSAPP_ACCESS_TOKEN: z.string().optional(),
+  WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),
 
   // ---- Observability ----
   SENTRY_DSN: z.string().url().optional(),
@@ -127,6 +135,7 @@ export const env = {
   isDevelopment: data.NODE_ENV !== 'production' && data.NODE_ENV !== 'test',
   isTest: data.NODE_ENV === 'test',
   PORT: data.PORT ?? 5000,
+  HOST: data.HOST || (data.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0'),
   DATABASE_URL: data.DATABASE_URL || '',
   DIRECT_URL: data.DIRECT_URL,
   JWT_SECRET: data.JWT_SECRET || 'unsafe-dev-secret',
@@ -164,11 +173,17 @@ export const env = {
   RAZORPAY: {
     keyId: data.RAZORPAY_KEY_ID,
     keySecret: data.RAZORPAY_KEY_SECRET,
+    webhookSecret: data.RAZORPAY_WEBHOOK_SECRET,
   },
   SENTRY: {
     dsn: data.SENTRY_DSN,
     tracesSampleRate: data.SENTRY_TRACES_SAMPLE_RATE ?? 0.1,
     enabled: !!data.SENTRY_DSN,
+  },
+  WHATSAPP: {
+    accessToken: data.WHATSAPP_ACCESS_TOKEN,
+    phoneNumberId: data.WHATSAPP_PHONE_NUMBER_ID,
+    enabled: !!(data.WHATSAPP_ACCESS_TOKEN && data.WHATSAPP_PHONE_NUMBER_ID),
   },
   IS_VERCEL: data.VERCEL === '1' || !!data.VERCEL_ENV,
 };

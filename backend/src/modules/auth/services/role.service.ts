@@ -1,6 +1,6 @@
-import { PrismaClient, Role, Permission, UserRole } from '@prisma/client';
+import { Role, Permission, UserRole } from '@prisma/client';
+import prisma from '../../../lib/prisma';
 
-const prisma = new PrismaClient();
 
 export class RoleService {
   /**

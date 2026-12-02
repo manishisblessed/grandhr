@@ -1,4 +1,5 @@
 import express from 'express';
+import { blastLimiter } from '../middleware/rateLimiter.middleware';
 import {
   saveDocument,
   getMyDocuments,
@@ -17,7 +18,7 @@ const router = express.Router();
 router.use(authenticate);
 
 router.post('/', saveDocument);
-router.post('/send-email', sendDocumentToEmail);
+router.post('/send-email', blastLimiter, sendDocumentToEmail);
 router.post('/:id/acknowledge', acknowledgeDocument);
 router.get('/', getMyDocuments);
 router.get('/stats', getDocumentStats);

@@ -5,6 +5,8 @@ import { sendRenderedEmail } from '../utils/email.util';
 import { renderLeaveDecisionEmail } from '../utils/email-templates';
 import { createNotificationHelper } from './notification.controller';
 import prisma from '../lib/prisma';
+import { employeeCompanyWhere, ownsCompany } from '../utils/scope';
+import { clampLimit } from '../utils/pagination';
 import { LeaveBalanceService } from '../modules/leave/services/leave-balance.service';
 import { LeaveType } from '@prisma/client';
 
@@ -113,7 +115,7 @@ export const applyLeave = async (req: AuthRequest, res: Response) => {
       where: {
         role: { in: ['COMPANY_ADMIN', 'HR'] as const },
         isActive: true,
-        ...(req.companyId ? { employee: { companyId: req.companyId } } : {}),
+        ...employeeCompanyWhere(req),
       },
       select: { id: true },
     });
@@ -145,16 +147,14 @@ export const getLeaves = async (req: AuthRequest, res: Response) => {
   try {
     const { status, type, page = '1', limit = '10' } = req.query;
     const pageNum = parseInt(page as string);
-    const limitNum = parseInt(limit as string);
+    const limitNum = clampLimit(limit);
     const skip = (pageNum - 1) * limitNum;
 
     const where: any = {};
     if (status) where.status = status;
     if (type) where.type = type;
 
-    if (req.companyId) {
-      where.employee = { ...where.employee, companyId: req.companyId };
-    }
+    Object.assign(where, employeeCompanyWhere(req));
 
     const [leaves, total] = await Promise.all([
       prisma.leave.findMany({
@@ -241,8 +241,8 @@ export const getLeaveById = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Leave not found' });
     }
 
-    if (req.companyId && leave.employee?.companyId && leave.employee.companyId !== req.companyId) {
-      return res.status(403).json({ message: 'Access denied' });
+    if (!ownsCompany(req, leave.employee?.companyId)) {
+      return res.status(404).json({ message: 'Leave not found' });
     }
 
     res.json({ leave });
@@ -278,8 +278,8 @@ export const updateLeaveStatus = async (req: AuthRequest, res: Response) => {
     if (!existingLeave) {
       return res.status(404).json({ message: 'Leave not found' });
     }
-    if (req.companyId && existingLeave.employee?.companyId && existingLeave.employee.companyId !== req.companyId) {
-      return res.status(403).json({ message: 'Access denied' });
+    if (!ownsCompany(req, existingLeave.employee?.companyId)) {
+      return res.status(404).json({ message: 'Leave not found' });
     }
 
     // Manager approval routing: a MANAGER may only act on their own team's
@@ -391,10 +391,17 @@ export const cancelLeave = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Employee not found' });
     }
 
-    const leave = await prisma.leave.findUnique({ where: { id } });
+    const leave = await prisma.leave.findUnique({
+      where: { id },
+      include: { employee: { select: { companyId: true } } },
+    });
     if (!leave) return res.status(404).json({ message: 'Leave not found' });
+    if (!ownsCompany(req, leave.employee?.companyId)) {
+      return res.status(404).json({ message: 'Leave not found' });
+    }
 
-    // Employees can only cancel their own pending leaves; admins can cancel any.
+    // Employees can only cancel their own pending leaves; same-company
+    // admins can cancel any.
     const isPrivileged = ['SUPER_ADMIN', 'COMPANY_ADMIN', 'HR'].includes(user.role);
     if (!isPrivileged && leave.employeeId !== user.employee.id) {
       return res.status(403).json({ message: 'You can only cancel your own leaves' });
@@ -407,6 +414,20 @@ export const cancelLeave = async (req: AuthRequest, res: Response) => {
       where: { id },
       data: { status: 'CANCELLED' },
     });
+
+    // An approved leave that gets cancelled must give its days back: recompute
+    // the balance from the source of truth (approved leaves).
+    if (leave.status === 'APPROVED' && leave.type !== 'LOP') {
+      try {
+        await LeaveBalanceService.calculateBalance(
+          leave.employeeId,
+          leave.type,
+          new Date(leave.startDate).getFullYear(),
+        );
+      } catch {
+        // No policy for this type — nothing to recompute.
+      }
+    }
 
     res.json({ message: 'Leave cancelled', leave: updated });
   } catch (error: any) {
