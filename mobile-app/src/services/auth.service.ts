@@ -27,7 +27,7 @@ export const AuthService = {
     role: string;
   }) => api.post<LoginResponse>('/auth/register', data),
 
-  getProfile: () => api.get<User>('/auth/profile'),
+  getProfile: () => api.get<{ user: User & { mfaEnabled?: boolean } }>('/auth/profile'),
 
   logout: () => api.post('/auth/logout').catch(() => {}),
 

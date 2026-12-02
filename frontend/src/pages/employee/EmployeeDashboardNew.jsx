@@ -22,8 +22,26 @@ import { Skeleton } from '../../components/ui/skeleton';
 import { useAuth } from '../../contexts/AuthContext';
 import { documentsApi } from '../../api/documents';
 import { dashboardApi } from '../../api/dashboard';
+import { leavesApi } from '../../api/leaves';
 import { formatDate } from '../../lib/utils';
 import { useNotifications } from '../../contexts/NotificationContext';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// Not "days you can take": these are granted per event, and LOP is unpaid.
+const NOT_IN_BALANCE = new Set(['MATERNITY_LEAVE', 'PATERNITY_LEAVE', 'LOP']);
+
+/** Days left and days granted this year across everyday leave types. */
+function leaveTotals(balances) {
+  if (!balances || typeof balances !== 'object') return null;
+  let remaining = 0;
+  let entitled = 0;
+  for (const [type, b] of Object.entries(balances)) {
+    if (NOT_IN_BALANCE.has(type) || !b) continue;
+    remaining += Number(b.remaining) || 0;
+    entitled += Number(b.total) || 0;
+  }
+  return { remaining: Math.round(remaining * 100) / 100, entitled: Math.round(entitled * 100) / 100 };
+}
 
 export default function EmployeeDashboardNew() {
   const { user } = useAuth();
@@ -38,11 +56,22 @@ export default function EmployeeDashboardNew() {
   });
   const myDocs = docsData?.documents || [];
 
-  const { data: dashData } = useQuery({
+  // The employee's own numbers. (This used to call the admin dashboard, which
+  // answers 403 to employees, so every card showed "—".)
+  const { data: dash } = useQuery({
     queryKey: ['employee-dashboard'],
-    queryFn: () => dashboardApi.stats().catch(() => ({})),
+    queryFn: dashboardApi.employee,
   });
-  const dash = dashData || {};
+  // Same query (and cache) as the My leaves page.
+  const { data: balanceData } = useQuery({
+    queryKey: ['my-leave-balance'],
+    queryFn: leavesApi.myBalance,
+  });
+
+  const presentDays = dash?.stats?.totalWorkDays;
+  const recordedDays = dash?.stats?.recordedDays || 0;
+  const leave = leaveTotals(balanceData?.balances);
+  const lastSlip = dash?.recentPayrolls?.[0];
 
   return (
     <div className="space-y-6">
@@ -87,9 +116,30 @@ export default function EmployeeDashboardNew() {
 
       {/* Quick stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard icon={CalendarCheck2} label="This month" value={dash.presentDays != null ? `${dash.presentDays} / ${dash.workingDays || '—'}` : '—'} sub="days present" color="from-emerald-500 to-teal-500" progress={dash.workingDays ? Math.round((dash.presentDays || 0) / dash.workingDays * 100) : 0} />
-        <StatCard icon={Plane} label="Leave balance" value={dash.leaveBalance != null ? String(dash.leaveBalance) : '—'} sub="days remaining" color="from-amber-500 to-orange-500" progress={dash.leaveBalance ? Math.min(100, Math.round(dash.leaveBalance / 30 * 100)) : 0} />
-        <StatCard icon={Wallet} label="Last salary" value={dash.lastSalary ? `₹${Number(dash.lastSalary).toLocaleString('en-IN')}` : '₹—'} sub="check slip below" color="from-pink-500 to-rose-500" progress={100} />
+        <StatCard
+          icon={CalendarCheck2}
+          label="This month"
+          value={presentDays != null ? String(presentDays) : '—'}
+          sub={recordedDays > 0 ? `days present of ${recordedDays} recorded` : 'days present'}
+          color="from-emerald-500 to-teal-500"
+          progress={recordedDays > 0 ? Math.round(((presentDays || 0) / recordedDays) * 100) : 0}
+        />
+        <StatCard
+          icon={Plane}
+          label="Leave balance"
+          value={leave ? String(leave.remaining) : '—'}
+          sub={leave && leave.entitled > 0 ? `days left of ${leave.entitled}` : 'days remaining'}
+          color="from-amber-500 to-orange-500"
+          progress={leave && leave.entitled > 0 ? Math.min(100, Math.round((leave.remaining / leave.entitled) * 100)) : 0}
+        />
+        <StatCard
+          icon={Wallet}
+          label="Last salary"
+          value={lastSlip ? `₹${Math.round(Number(lastSlip.netSalary) || 0).toLocaleString('en-IN')}` : '—'}
+          sub={lastSlip ? `net pay · ${MONTHS[lastSlip.month - 1]} ${lastSlip.year}` : 'no payslips yet'}
+          color="from-pink-500 to-rose-500"
+          progress={lastSlip ? 100 : 0}
+        />
         <StatCard icon={Bell} label="Notifications" value={String(unreadCount || 0)} sub="unread" color="from-violet-500 to-indigo-500" progress={unreadCount ? 50 : 0} />
       </div>
 

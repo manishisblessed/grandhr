@@ -144,11 +144,11 @@ export const renderLeaveDecisionEmail = (data: LeaveDecisionData): RenderedEmail
 export type PayslipReadyData = {
   employeeName: string;
   monthLabel: string;
+  /** Earnings for the period after attendance pro-rating, allowances included. */
+  grossPay: number;
+  /** All deductions together: PF, ESI, PT, TDS and any others. */
+  totalDeductions: number;
   netSalary: number;
-  baseSalary: number;
-  allowances: number;
-  deductions: number;
-  tax: number;
   currency?: string;
 };
 
@@ -167,10 +167,8 @@ export const renderPayslipReadyEmail = (data: PayslipReadyData): RenderedEmail =
       type: 'kv',
       items: [
         { label: 'Pay period', value: data.monthLabel },
-        { label: 'Base salary', value: formatMoney(data.baseSalary, c) },
-        { label: 'Allowances', value: formatMoney(data.allowances, c) },
-        { label: 'Deductions', value: formatMoney(data.deductions, c) },
-        { label: 'Tax', value: formatMoney(data.tax, c) },
+        { label: 'Gross pay', value: formatMoney(data.grossPay, c) },
+        { label: 'Deductions (PF, ESI, PT, TDS & other)', value: formatMoney(data.totalDeductions, c) },
       ],
     },
     {
@@ -433,10 +431,8 @@ export const EMAIL_TEMPLATES: EmailTemplateMeta[] = [
     sample: {
       employeeName: 'Rohan Mehta',
       monthLabel: 'November 2025',
-      baseSalary: 90000,
-      allowances: 12500,
-      deductions: 4500,
-      tax: 9000,
+      grossPay: 102500,
+      totalDeductions: 13500,
       netSalary: 89000,
     } as PayslipReadyData,
   },

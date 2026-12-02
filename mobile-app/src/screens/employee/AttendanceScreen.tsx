@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -9,11 +9,13 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import Card from '../../components/common/Card';
 import Badge from '../../components/common/Badge';
 import Skeleton from '../../components/common/Skeleton';
 import EmptyState from '../../components/common/EmptyState';
 import { useToast } from '../../components/common/Toast';
+import PunchFixSheet, { PunchFixPrefill } from '../../components/attendance/PunchFixSheet';
 import { AttendanceService } from '../../services/attendance.service';
 import {
   FontSize,
@@ -25,14 +27,26 @@ import {
 import { useColors } from '../../theme/ThemeProvider';
 import { useThemedStyles } from '../../hooks/useThemedStyles';
 import { ATTENDANCE_STATUS_COLORS } from '../../constants/config';
-import { formatDate, formatTime, formatHours } from '../../utils/formatters';
+import { formatDate, formatTime, formatHours, toLocalIsoDate } from '../../utils/formatters';
+import { attendanceQuery, isPresent, monthStartIso, onLocalDays } from '../../utils/attendance';
 import { Haptic } from '../../utils/haptics';
-import { Attendance } from '../../types';
+import { Attendance, PunchFix, PunchFixStatus } from '../../types';
+
+const FIX_LABELS: Record<PunchFixStatus, string> = {
+  PENDING: 'Pending',
+  APPROVED: 'Approved',
+  REJECTED: 'Rejected',
+};
 
 export default function AttendanceScreen() {
   const Colors = useColors();
   const styles = useThemedStyles(makeStyles);
   const toast = useToast();
+  const navigation = useNavigation<any>();
+  const route = useRoute<any>();
+  const [fixes, setFixes] = useState<PunchFix[]>([]);
+  const [fixOpen, setFixOpen] = useState(false);
+  const [fixPrefill, setFixPrefill] = useState<PunchFixPrefill | null>(null);
   const [records, setRecords] = useState<Attendance[]>([]);
   const [today, setToday] = useState<Attendance | null>(null);
   const [loading, setLoading] = useState(true);
@@ -47,35 +61,68 @@ export default function AttendanceScreen() {
 
   const fetchAll = useCallback(async () => {
     try {
-      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
-        .toISOString()
-        .split('T')[0];
-      const todayStr = new Date().toISOString().split('T')[0];
-      const res = await AttendanceService.getMyAttendance({
-        startDate: monthStart,
-        endDate: todayStr,
-      });
-      const data = Array.isArray(res.data) ? res.data : [];
-      const sorted = [...data].sort(
-        (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
-      );
-      setRecords(sorted);
-      const todayRec = sorted.find(
-        (r) => new Date(r.date).toDateString() === new Date().toDateString(),
-      );
-      setToday(todayRec || null);
+      // This month so far, by local calendar day.
+      const todayIso = toLocalIsoDate(new Date());
+      const fromIso = monthStartIso();
+      const res = await AttendanceService.getMyAttendance(attendanceQuery(fromIso, todayIso));
+      const monthRecords = onLocalDays(res.data?.attendances ?? [], fromIso, todayIso);
+      setRecords(monthRecords);
+      setToday(monthRecords.find((r) => toLocalIsoDate(new Date(r.date)) === todayIso) || null);
     } catch {
-      // silent
+      // keep what's on screen
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const fetchFixes = useCallback(async () => {
+    try {
+      const res = await AttendanceService.getMyPunchFixes();
+      setFixes(Array.isArray(res.data?.requests) ? res.data.requests : []);
+    } catch {
+      // keep the last list
+    }
+  }, []);
+
+  // On focus, not just mount: arriving from a "punch fix approved" notification
+  // while this screen is already in the stack must show the new status.
+  useFocusEffect(
+    useCallback(() => {
+      fetchAll();
+      fetchFixes();
+    }, [fetchAll, fetchFixes]),
+  );
+
+  const openFix = (prefill: PunchFixPrefill | null) => {
+    Haptic.light();
+    setFixPrefill(prefill);
+    setFixOpen(true);
+  };
+
+  // Deep link from the dashboard's "Fix punch" shortcut.
   useEffect(() => {
-    fetchAll();
-  }, [fetchAll]);
+    if (route.params?.openFix) {
+      openFix(null);
+      navigation.setParams({ openFix: undefined });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route.params?.openFix]);
+
+  const pendingFixDays = useMemo(
+    () =>
+      new Set(
+        fixes
+          .filter((f) => f.status === 'PENDING')
+          .map((f) => toLocalIsoDate(new Date(f.date))),
+      ),
+    [fixes],
+  );
+  const fixColor: Record<PunchFixStatus, string> = {
+    PENDING: Colors.warning,
+    APPROVED: Colors.success,
+    REJECTED: Colors.error,
+  };
 
   const handleClockIn = async () => {
     if (busy) return;
@@ -83,7 +130,7 @@ export default function AttendanceScreen() {
     setBusy(true);
     try {
       const res = await AttendanceService.clockIn();
-      setToday(res.data);
+      if (res.data?.attendance) setToday(res.data.attendance);
       Haptic.success();
       toast.success('Clocked in. Have a productive day!');
       fetchAll();
@@ -101,7 +148,7 @@ export default function AttendanceScreen() {
     setBusy(true);
     try {
       const res = await AttendanceService.clockOut();
-      setToday(res.data);
+      if (res.data?.attendance) setToday(res.data.attendance);
       Haptic.success();
       toast.success('Clocked out. See you tomorrow!');
       fetchAll();
@@ -113,7 +160,8 @@ export default function AttendanceScreen() {
     }
   };
 
-  const presentDays = records.filter((r) => r.status === 'PRESENT').length;
+  // Late and half days were still days at work.
+  const presentDays = records.filter(isPresent).length;
   const lateDays = records.filter((r) => r.isLate).length;
   const totalHours = records.reduce((s, r) => s + (r.totalHours || 0), 0);
 
@@ -139,6 +187,7 @@ export default function AttendanceScreen() {
           onRefresh={() => {
             setRefreshing(true);
             fetchAll();
+            fetchFixes();
           }}
           tintColor={Colors.primary}
         />
@@ -272,10 +321,61 @@ export default function AttendanceScreen() {
         </View>
       </View>
 
+      {/* Punch fixes */}
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={() => openFix(null)}
+        style={styles.fixCard}
+        accessibilityRole="button"
+      >
+        <View style={styles.fixIcon}>
+          <Ionicons name="construct-outline" size={18} color={Colors.primary} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.fixTitle}>Fix a missed punch</Text>
+          <Text style={styles.fixDesc}>
+            Forgot to clock in or out? Send the correct times to HR.
+          </Text>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={Colors.textTertiary} />
+      </TouchableOpacity>
+
+      {fixes.length > 0 && (
+        <View style={{ gap: Spacing.sm }}>
+          <View style={styles.historyHead}>
+            <Text style={styles.sectionTitle}>Your fix requests</Text>
+            <Text style={styles.sectionMeta}>{pendingFixDays.size} pending</Text>
+          </View>
+          {fixes.slice(0, 5).map((f) => (
+            <Card key={f.id} padding="md">
+              <View style={styles.fixRow}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.fixDate}>{formatDate(f.date)}</Text>
+                  <Text style={styles.hoursText}>
+                    {[
+                      f.clockIn ? `In ${formatTime(f.clockIn)}` : null,
+                      f.clockOut ? `Out ${formatTime(f.clockOut)}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                  {f.status === 'REJECTED' && f.rejectedReason ? (
+                    <Text style={styles.fixRejected}>HR: {f.rejectedReason}</Text>
+                  ) : null}
+                </View>
+                <Badge label={FIX_LABELS[f.status] || f.status} color={fixColor[f.status]} size="sm" />
+              </View>
+            </Card>
+          ))}
+        </View>
+      )}
+
       {/* History */}
       <View style={styles.historyHead}>
         <Text style={styles.sectionTitle}>Attendance history</Text>
-        <Text style={styles.sectionMeta}>{records.length} entries</Text>
+        <Text style={styles.sectionMeta}>
+          {records.length} entries{records.length ? ' · tap a day to fix it' : ''}
+        </Text>
       </View>
 
       {loading ? (
@@ -297,57 +397,83 @@ export default function AttendanceScreen() {
           {records.map((r) => {
             const statusColor =
               ATTENDANCE_STATUS_COLORS[r.status] || Colors.textTertiary;
+            const dayIso = toLocalIsoDate(new Date(r.date));
             return (
-              <Card key={r.id} padding="none">
-                <View style={styles.row}>
-                  <View
-                    style={[
-                      styles.dateBlock,
-                      { backgroundColor: statusColor + '10' },
-                    ]}
-                  >
-                    <Text style={[styles.dateDay, { color: statusColor }]}>
-                      {new Date(r.date).getDate()}
-                    </Text>
-                    <Text style={styles.dateMonth}>
-                      {new Date(r.date).toLocaleDateString('en-IN', {
-                        month: 'short',
-                      })}
-                    </Text>
-                  </View>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <View style={styles.rowTimes}>
-                      <Text style={styles.timeText}>
-                        <Text style={styles.timeLabel}>In </Text>
-                        {r.clockIn ? formatTime(r.clockIn) : '--'}
+              <TouchableOpacity
+                key={r.id}
+                activeOpacity={0.85}
+                onPress={() =>
+                  openFix({ date: dayIso, clockIn: r.clockIn, clockOut: r.clockOut })
+                }
+                accessibilityHint="Request a punch fix for this day"
+              >
+                <Card padding="none">
+                  <View style={styles.row}>
+                    <View
+                      style={[
+                        styles.dateBlock,
+                        { backgroundColor: statusColor + '10' },
+                      ]}
+                    >
+                      <Text style={[styles.dateDay, { color: statusColor }]}>
+                        {new Date(r.date).getDate()}
                       </Text>
-                      <Text style={styles.timeText}>
-                        <Text style={styles.timeLabel}>Out </Text>
-                        {r.clockOut ? formatTime(r.clockOut) : '--'}
+                      <Text style={styles.dateMonth}>
+                        {new Date(r.date).toLocaleDateString('en-IN', {
+                          month: 'short',
+                        })}
                       </Text>
                     </View>
-                    <Text style={styles.hoursText}>
-                      {r.totalHours
-                        ? formatHours(r.totalHours)
-                        : 'In progress'}
-                      {r.isLate && r.lateMinutes
-                        ? ` · Late ${r.lateMinutes}m`
-                        : ''}
-                    </Text>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <View style={styles.rowTimes}>
+                        <Text style={styles.timeText}>
+                          <Text style={styles.timeLabel}>In </Text>
+                          {r.clockIn ? formatTime(r.clockIn) : '--'}
+                        </Text>
+                        <Text style={styles.timeText}>
+                          <Text style={styles.timeLabel}>Out </Text>
+                          {r.clockOut ? formatTime(r.clockOut) : '--'}
+                        </Text>
+                      </View>
+                      <Text style={styles.hoursText}>
+                        {r.totalHours
+                          ? formatHours(r.totalHours)
+                          : 'In progress'}
+                        {r.isLate && r.lateMinutes
+                          ? ` · Late ${r.lateMinutes}m`
+                          : ''}
+                      </Text>
+                      {pendingFixDays.has(dayIso) ? (
+                        <Text style={styles.pendingFix}>Fix pending with HR</Text>
+                      ) : null}
+                    </View>
+                    <Badge
+                      label={r.isLate ? 'LATE' : r.status}
+                      color={statusColor}
+                      size="sm"
+                    />
                   </View>
-                  <Badge
-                    label={r.isLate ? 'LATE' : r.status}
-                    color={statusColor}
-                    size="sm"
-                  />
-                </View>
-              </Card>
+                </Card>
+              </TouchableOpacity>
             );
           })}
         </View>
       )}
 
       <View style={{ height: Spacing.xxxl }} />
+
+      <PunchFixSheet
+        visible={fixOpen}
+        prefill={fixPrefill}
+        findRecord={(iso) => {
+          // Only the current month is loaded; earlier days are unknown here.
+          const monthStart = toLocalIsoDate(new Date(now.getFullYear(), now.getMonth(), 1));
+          if (iso < monthStart) return undefined;
+          return records.find((r) => toLocalIsoDate(new Date(r.date)) === iso) ?? null;
+        }}
+        onClose={() => setFixOpen(false)}
+        onSubmitted={fetchFixes}
+      />
     </ScrollView>
   );
 }
@@ -495,4 +621,29 @@ const makeStyles = (Colors: ThemeColors) => StyleSheet.create({
     fontWeight: '600',
   },
   hoursText: { fontSize: FontSize.xs, color: Colors.textSecondary },
+  pendingFix: { fontSize: FontSize.xs, color: Colors.warning, fontWeight: '600' },
+
+  fixCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+    borderColor: Colors.borderLight,
+    padding: Spacing.lg,
+  },
+  fixIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: BorderRadius.md,
+    backgroundColor: Colors.primary + '15',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fixTitle: { fontSize: FontSize.md, fontWeight: '700', color: Colors.text },
+  fixDesc: { fontSize: FontSize.xs, color: Colors.textSecondary, marginTop: 2 },
+  fixRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
+  fixDate: { fontSize: FontSize.sm, fontWeight: '700', color: Colors.text },
+  fixRejected: { fontSize: FontSize.xs, color: Colors.error, marginTop: 2 },
 });

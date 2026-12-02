@@ -1,10 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { api } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
 
 const Support = () => {
   const { user } = useAuth();
+  // The open ticket lives in ?ticket=<id>, so the address can be shared or
+  // reloaded. Notification links (/hr/support/<id>, /employee/support/<id>)
+  // redirect here: see SupportTicketRedirect.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const ticketParam = searchParams.get('ticket');
+  const detailRef = useRef(null);
+  const scrollToDetail = useRef(false);
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedTicket, setSelectedTicket] = useState(null);
@@ -20,6 +28,62 @@ const Support = () => {
   useEffect(() => {
     loadTickets();
   }, []);
+
+  // Open the ticket named in the address. A stale response (the reader has
+  // since picked another ticket) is dropped.
+  useEffect(() => {
+    if (!ticketParam) {
+      setSelectedTicket(null);
+      return undefined;
+    }
+    let cancelled = false;
+    api
+      .get(`/support/${encodeURIComponent(ticketParam)}`)
+      .then((response) => {
+        if (cancelled) return;
+        setSelectedTicket(response.data.ticket);
+        scrollToDetail.current = true;
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        const status = error.response?.status;
+        if (status === 404 || status === 403) {
+          toast.error("That ticket isn't available. It may belong to another account.");
+          setSearchParams({}, { replace: true });
+        } else {
+          toast.error('Failed to load the ticket');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+    // setSearchParams changes with every query change; the ticket is the only
+    // part of the query this page uses.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticketParam]);
+
+  // On narrow screens the details sit below the list: bring them into view.
+  useEffect(() => {
+    if (!scrollToDetail.current || loading || !selectedTicket || !detailRef.current) return;
+    scrollToDetail.current = false;
+    if (window.matchMedia?.('(max-width: 1023px)').matches) {
+      detailRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [loading, selectedTicket]);
+
+  const selectTicket = async (id) => {
+    if (id !== ticketParam) {
+      setSearchParams({ ticket: id }, { replace: true });
+      return;
+    }
+    // Already open: fetch it again for new replies.
+    try {
+      const response = await api.get(`/support/${encodeURIComponent(id)}`);
+      setSelectedTicket(response.data.ticket);
+    } catch {
+      toast.error('Failed to load the ticket');
+    }
+  };
 
   const loadTickets = async () => {
     try {
@@ -168,11 +232,7 @@ const Support = () => {
                       className={`p-4 border rounded-lg cursor-pointer hover:bg-gray-50 ${
                         selectedTicket?.id === ticket.id ? 'border-primary-500 bg-primary-50' : 'border-gray-200'
                       }`}
-                      onClick={() => {
-                        api.get(`/support/${ticket.id}`).then((response) => {
-                          setSelectedTicket(response.data.ticket);
-                        });
-                      }}
+                      onClick={() => selectTicket(ticket.id)}
                     >
                       <div className="flex justify-between items-start mb-2">
                         <h3 className="font-semibold">{ticket.title}</h3>
@@ -194,7 +254,7 @@ const Support = () => {
           </div>
 
           {/* Ticket Details */}
-          <div className="lg:col-span-1">
+          <div className="lg:col-span-1 scroll-mt-20" ref={detailRef}>
             {selectedTicket ? (
               <div className="card shadow-xl">
                 <div className="mb-4">

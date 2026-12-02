@@ -48,6 +48,7 @@ import {
 
 import { attendanceApi } from '../../api/attendance';
 import { employeesApi } from '../../api/employees';
+import { useAuth } from '../../contexts/AuthContext';
 import { getInitials, cn } from '../../lib/utils';
 
 const STATUS_META = {
@@ -73,10 +74,13 @@ const STATUS_OPTIONS = [
   'WEEKEND',
 ];
 
+// Today's calendar date here. (Local midnight run through toISOString() is
+// the previous day anywhere east of UTC, so in India the page opened on
+// yesterday.)
 const todayIso = () => {
   const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d.toISOString().slice(0, 10);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
 function shiftDate(dateStr, deltaDays) {
@@ -86,7 +90,10 @@ function shiftDate(dateStr, deltaDays) {
 }
 
 function formatDayLabel(dateStr) {
-  const d = new Date(dateStr);
+  // Read 'YYYY-MM-DD' as a local date (new Date(str) is UTC midnight, the
+  // previous evening west of UTC).
+  const [y, m, day] = String(dateStr).split('-').map(Number);
+  const d = new Date(y, (m || 1) - 1, day || 1);
   return d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 }
 
@@ -536,6 +543,8 @@ function MarkAttendanceForm({ employee, attendance, defaultStatus, date, onClose
 /** Pending punch-fix (regularization) requests awaiting HR action. */
 function RegularizationQueue() {
   const qc = useQueryClient();
+  // The server sends a manager only their direct reports' requests.
+  const { role } = useAuth();
   const { data, isLoading } = useQuery({
     queryKey: ['attendance', 'regularizations', 'PENDING'],
     queryFn: () => attendanceApi.regularizations('PENDING'),
@@ -562,7 +571,10 @@ function RegularizationQueue() {
           Punch-fix requests
           <Badge variant="warning">{requests.length} pending</Badge>
         </CardTitle>
-        <CardDescription>Approving applies the corrected times to the day's attendance.</CardDescription>
+        <CardDescription>
+          {role === 'MANAGER' ? 'From people who report to you. ' : ''}
+          Approving applies the corrected times to the day's attendance.
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2">
         {requests.map((r) => (

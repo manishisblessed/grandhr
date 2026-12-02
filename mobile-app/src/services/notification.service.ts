@@ -2,7 +2,9 @@ import api from './api';
 import { Notification } from '../types';
 
 export const NotificationService = {
-  getAll: () => api.get<Notification[]>('/notifications'),
+  /** Latest 50, newest first; `unreadCount` covers all of them, not just this page. */
+  getAll: () =>
+    api.get<{ notifications: Notification[]; unreadCount: number; total: number }>('/notifications'),
 
   markAsRead: (id: string) => api.put(`/notifications/${id}/read`),
 

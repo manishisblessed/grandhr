@@ -1,16 +1,26 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useNotifications } from '../contexts/NotificationContext';
+import { inAppPath } from '../lib/utils';
 
 const NotificationsPage = () => {
-  const { 
-    notifications, 
-    loading, 
-    markAsRead, 
-    markAllAsRead, 
+  const {
+    notifications,
+    loading,
+    markAsRead,
+    markAllAsRead,
     deleteNotification,
-    clearAll 
+    clearAll
   } = useNotifications();
+  const navigate = useNavigate();
   const [filter, setFilter] = useState('all'); // all, unread, read
+
+  // A notification with a link (a leave, a payslip, a support ticket) opens
+  // that page; opening it also marks it read.
+  const openNotification = (notification, to) => {
+    if (!notification.isRead) markAsRead(notification.id);
+    navigate(to);
+  };
 
   const filteredNotifications = notifications.filter(n => {
     if (filter === 'unread') return !n.isRead;
@@ -121,7 +131,9 @@ const NotificationsPage = () => {
               </p>
             </div>
           ) : (
-            filteredNotifications.map((notification) => (
+            filteredNotifications.map((notification) => {
+              const target = inAppPath(notification.link);
+              return (
               <div
                 key={notification.id}
                 className={`p-4 hover:bg-gray-50 transition-colors ${
@@ -137,13 +149,28 @@ const NotificationsPage = () => {
                   {/* Content */}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-4">
-                      <div>
+                      <div
+                        className={target ? 'group min-w-0 cursor-pointer' : 'min-w-0'}
+                        {...(target
+                          ? {
+                              role: 'link',
+                              tabIndex: 0,
+                              onClick: () => openNotification(notification, target),
+                              onKeyDown: (e) => {
+                                if (e.key === 'Enter') openNotification(notification, target);
+                              },
+                            }
+                          : {})}
+                      >
                         <h4 className={`font-medium ${!notification.isRead ? 'text-gray-900' : 'text-gray-700'}`}>
                           {notification.title}
                         </h4>
                         <p className="text-gray-600 mt-1">{notification.message}</p>
                         <p className="text-sm text-gray-400 mt-2">
                           {formatDate(notification.createdAt)}
+                          {target && (
+                            <span className="ml-3 font-medium text-accent-600 group-hover:underline">View ›</span>
+                          )}
                         </p>
                       </div>
 
@@ -181,7 +208,8 @@ const NotificationsPage = () => {
                   </div>
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
     </div>

@@ -12,6 +12,7 @@ import {
   User,
   Smartphone,
   Network,
+  LifeBuoy,
 } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
@@ -46,6 +47,7 @@ const items = [
     label: 'Account',
     items: [
       { to: '/employee/notifications', label: 'Notifications', icon: Bell },
+      { to: '/employee/support', label: 'Support', icon: LifeBuoy },
       { to: '/employee/mobile-app', label: 'Mobile app', icon: Smartphone, badge: 'NEW' },
     ],
   },

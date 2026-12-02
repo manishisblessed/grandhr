@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import {
   View,
   Text,
@@ -35,10 +36,14 @@ import {
 import { formatDate, getRelativeTime } from '../../utils/formatters';
 import { useAuthStore } from '../../store/useAuthStore';
 import { ADMIN_ROLES } from '../../constants/config';
+import { useToast } from '../../components/common/Toast';
 
 export default function SupportScreen() {
   const Colors = useColors();
   const styles = useThemedStyles(makeStyles);
+  const toast = useToast();
+  const navigation = useNavigation<any>();
+  const route = useRoute<any>();
   const { user } = useAuthStore();
   const isAdmin = user?.role ? ADMIN_ROLES.includes(user.role) : false;
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
@@ -67,6 +72,47 @@ export default function SupportScreen() {
   }, []);
 
   useEffect(() => { fetchTickets(); }, [fetchTickets]);
+
+  // Only the latest open request may show its ticket; closing the sheet
+  // cancels one still loading.
+  const openSeq = useRef(0);
+  const openTicket = useCallback(
+    async (id: string, fallback?: SupportTicket) => {
+      const seq = ++openSeq.current;
+      try {
+        const res = await SupportService.getById(id);
+        if (seq === openSeq.current) setSelectedTicket((res.data as any)?.ticket || res.data);
+      } catch (e: any) {
+        if (seq !== openSeq.current) return;
+        if (fallback) {
+          setSelectedTicket(fallback);
+          return;
+        }
+        const status = e?.response?.status;
+        toast.error(
+          status === 404 || status === 403
+            ? "That ticket isn't available. It may belong to another account."
+            : 'Could not open the ticket. Pull down to refresh and try again.',
+        );
+      }
+    },
+    [toast],
+  );
+  const closeTicket = () => {
+    openSeq.current += 1;
+    setSelectedTicket(null);
+  };
+
+  // A support notification passes the ticket it is about (notificationRoutes).
+  // The param is cleared once read, so tapping the same notification again
+  // opens the ticket again.
+  const ticketParam: string | undefined = route.params?.ticketId;
+  useEffect(() => {
+    if (!ticketParam) return;
+    navigation.setParams({ ticketId: undefined });
+    openTicket(ticketParam);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticketParam]);
 
   const handleCreate = async () => {
     if (!createForm.title.trim() || !createForm.description.trim()) {
@@ -117,12 +163,7 @@ export default function SupportScreen() {
   const renderTicket = ({ item }: { item: SupportTicket }) => (
     <TouchableOpacity
       activeOpacity={0.7}
-      onPress={async () => {
-        try {
-          const res = await SupportService.getById(item.id);
-          setSelectedTicket((res.data as any)?.ticket || res.data);
-        } catch { setSelectedTicket(item); }
-      }}
+      onPress={() => openTicket(item.id, item)}
     >
       <Card style={styles.ticketCard}>
         <View style={styles.ticketHeader}>
@@ -182,11 +223,11 @@ export default function SupportScreen() {
       </Modal>
 
       {/* Ticket Detail Modal */}
-      <Modal visible={!!selectedTicket} animationType="slide" presentationStyle="pageSheet">
+      <Modal visible={!!selectedTicket} animationType="slide" presentationStyle="pageSheet" onRequestClose={closeTicket}>
         <View style={styles.modalContainer}>
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle} numberOfLines={1}>Ticket Details</Text>
-            <TouchableOpacity onPress={() => setSelectedTicket(null)}><Ionicons name="close" size={24} color={Colors.text} /></TouchableOpacity>
+            <TouchableOpacity onPress={closeTicket}><Ionicons name="close" size={24} color={Colors.text} /></TouchableOpacity>
           </View>
           {selectedTicket && (
             <ScrollView contentContainerStyle={styles.modalContent}>

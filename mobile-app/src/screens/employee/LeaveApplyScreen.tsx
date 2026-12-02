@@ -6,7 +6,6 @@ import {
   ScrollView,
   TouchableOpacity,
   Platform,
-  Modal,
   TextInput,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -14,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
+import DatePickerModal from '../../components/common/DatePickerModal';
 import { useToast } from '../../components/common/Toast';
 import { LeaveService } from '../../services/leave.service';
 import {
@@ -27,7 +27,8 @@ import { useColors } from '../../theme/ThemeProvider';
 import { useThemedStyles } from '../../hooks/useThemedStyles';
 import { LEAVE_TYPES } from '../../constants/config';
 import { LeaveBalance } from '../../types';
-import { formatDate } from '../../utils/formatters';
+import { formatDate, toLocalIsoDate } from '../../utils/formatters';
+import { toLeaveBalances } from '../../utils/leave';
 
 type Props = NativeStackScreenProps<any, 'LeaveApply'>;
 
@@ -40,11 +41,6 @@ const LEAVE_TYPE_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   COMP_OFF: 'time-outline',
   LOP: 'remove-circle-outline',
 };
-
-function toIso(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
 
 function diffDays(a: string, b: string) {
   if (!a || !b) return 0;
@@ -68,7 +64,7 @@ export default function LeaveApplyScreen({ navigation }: Props) {
 
   useEffect(() => {
     LeaveService.getBalance()
-      .then((res) => setBalances(Array.isArray(res.data) ? res.data : []))
+      .then((res) => setBalances(toLeaveBalances(res.data)))
       .catch(() => {});
   }, []);
 
@@ -288,8 +284,8 @@ export default function LeaveApplyScreen({ navigation }: Props) {
         visible={pickerOpen !== null}
         initialDate={
           pickerOpen === 'start'
-            ? startDate || toIso(new Date())
-            : endDate || startDate || toIso(new Date())
+            ? startDate || toLocalIsoDate(new Date())
+            : endDate || startDate || toLocalIsoDate(new Date())
         }
         minDate={pickerOpen === 'end' ? startDate : undefined}
         onClose={() => setPickerOpen(null)}
@@ -304,111 +300,6 @@ export default function LeaveApplyScreen({ navigation }: Props) {
 
       <View style={{ height: Spacing.xxxl }} />
     </ScrollView>
-  );
-}
-
-/**
- * Lightweight calendar-grid date picker. Avoids extra deps.
- */
-function DatePickerModal({
-  visible,
-  initialDate,
-  minDate,
-  onClose,
-  onSelect,
-}: {
-  visible: boolean;
-  initialDate: string;
-  minDate?: string;
-  onClose: () => void;
-  onSelect: (iso: string) => void;
-}) {
-  const Colors = useColors();
-  const pickerStyles = useThemedStyles(makePickerStyles);
-  const [view, setView] = useState<Date>(() =>
-    initialDate ? new Date(initialDate) : new Date(),
-  );
-
-  useEffect(() => {
-    if (visible && initialDate) setView(new Date(initialDate));
-  }, [visible, initialDate]);
-
-  const year = view.getFullYear();
-  const month = view.getMonth();
-  const firstDay = new Date(year, month, 1).getDay();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const minTs = minDate ? new Date(minDate).setHours(0, 0, 0, 0) : 0;
-
-  const grid: (number | null)[] = [];
-  for (let i = 0; i < firstDay; i++) grid.push(null);
-  for (let i = 1; i <= daysInMonth; i++) grid.push(i);
-
-  return (
-    <Modal
-      transparent
-      visible={visible}
-      animationType="fade"
-      onRequestClose={onClose}
-    >
-      <View style={pickerStyles.overlay}>
-        <View style={pickerStyles.sheet}>
-          <View style={pickerStyles.header}>
-            <TouchableOpacity
-              onPress={() => setView(new Date(year, month - 1, 1))}
-              style={pickerStyles.navBtn}
-            >
-              <Ionicons name="chevron-back" size={20} color={Colors.text} />
-            </TouchableOpacity>
-            <Text style={pickerStyles.title}>
-              {view.toLocaleDateString('en-IN', {
-                month: 'long',
-                year: 'numeric',
-              })}
-            </Text>
-            <TouchableOpacity
-              onPress={() => setView(new Date(year, month + 1, 1))}
-              style={pickerStyles.navBtn}
-            >
-              <Ionicons name="chevron-forward" size={20} color={Colors.text} />
-            </TouchableOpacity>
-          </View>
-
-          <View style={pickerStyles.weekRow}>
-            {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
-              <Text key={i} style={pickerStyles.weekDay}>
-                {d}
-              </Text>
-            ))}
-          </View>
-
-          <View style={pickerStyles.grid}>
-            {grid.map((day, i) => {
-              if (day === null) {
-                return <View key={i} style={pickerStyles.dayCell} />;
-              }
-              const ts = new Date(year, month, day).setHours(0, 0, 0, 0);
-              const disabled = !!(minTs && ts < minTs);
-              return (
-                <TouchableOpacity
-                  key={i}
-                  style={[pickerStyles.dayCell, disabled && { opacity: 0.3 }]}
-                  disabled={disabled}
-                  onPress={() =>
-                    onSelect(toIso(new Date(year, month, day as number)))
-                  }
-                >
-                  <Text style={pickerStyles.dayText}>{day}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <TouchableOpacity onPress={onClose} style={pickerStyles.cancelBtn}>
-            <Text style={pickerStyles.cancelText}>Cancel</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </Modal>
   );
 }
 
@@ -539,53 +430,5 @@ const makeStyles = (Colors: ThemeColors) => StyleSheet.create({
     flexDirection: 'row',
     gap: Spacing.md,
     marginTop: Spacing.sm,
-  },
-});
-
-const makePickerStyles = (Colors: ThemeColors) => StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    padding: Spacing.lg,
-  },
-  sheet: {
-    backgroundColor: Colors.surface,
-    borderRadius: BorderRadius.xl,
-    padding: Spacing.lg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: Spacing.md,
-  },
-  navBtn: { padding: Spacing.sm },
-  title: { fontSize: FontSize.md, fontWeight: '700', color: Colors.text },
-  weekRow: { flexDirection: 'row', marginBottom: 6 },
-  weekDay: {
-    flex: 1,
-    textAlign: 'center',
-    fontSize: FontSize.xs,
-    color: Colors.textTertiary,
-    fontWeight: '700',
-  },
-  grid: { flexDirection: 'row', flexWrap: 'wrap' },
-  dayCell: {
-    width: `${100 / 7}%`,
-    height: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dayText: { fontSize: FontSize.sm, color: Colors.text, fontWeight: '500' },
-  cancelBtn: {
-    marginTop: Spacing.md,
-    padding: Spacing.md,
-    alignItems: 'center',
-  },
-  cancelText: {
-    fontSize: FontSize.md,
-    color: Colors.primary,
-    fontWeight: '600',
   },
 });

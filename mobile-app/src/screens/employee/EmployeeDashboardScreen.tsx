@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,7 +8,7 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useToast } from '../../components/common/Toast';
 import StatCard from '../../components/dashboard/StatCard';
@@ -21,6 +21,8 @@ import Sparkline from '../../components/charts/Sparkline';
 import { useAuthStore } from '../../store/useAuthStore';
 import { DashboardService } from '../../services/dashboard.service';
 import { AttendanceService } from '../../services/attendance.service';
+import { LeaveService } from '../../services/leave.service';
+import { OrgService } from '../../services/org.service';
 import {
   FontSize,
   Spacing,
@@ -35,9 +37,13 @@ import {
   getGreeting,
   formatDate,
   formatTime,
-  getRoleLabel,
+  parseLocalIsoDate,
+  toLocalIsoDate,
 } from '../../utils/formatters';
-import { DashboardStats, Attendance } from '../../types';
+import { attendanceQuery, isPresent, monthStartIso, onLocalDays } from '../../utils/attendance';
+import { leaveTotals, toLeaveBalances } from '../../utils/leave';
+import { buildHolidayCalendar, HolidayEntry, untilLabel } from '../../utils/holidays';
+import { EmployeeDashboard, Attendance, LeaveBalance } from '../../types';
 
 export default function EmployeeDashboardScreen() {
   const Colors = useColors();
@@ -45,39 +51,50 @@ export default function EmployeeDashboardScreen() {
   const navigation = useNavigation<any>();
   const toast = useToast();
   const { user } = useAuthStore();
-  const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [dash, setDash] = useState<EmployeeDashboard | null>(null);
+  const [monthRecords, setMonthRecords] = useState<Attendance[]>([]);
   const [todayAttendance, setTodayAttendance] = useState<Attendance | null>(
     null,
   );
+  const [balances, setBalances] = useState<LeaveBalance[] | null>(null);
+  const [nextHoliday, setNextHoliday] = useState<{ entry: HolidayEntry; days: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [clockingIn, setClockingIn] = useState(false);
 
   const fetchData = useCallback(async () => {
-    try {
-      const [statsRes, attRes] = await Promise.all([
-        DashboardService.getEmployeeStats(),
-        AttendanceService.getMyAttendance({
-          startDate: new Date().toISOString().split('T')[0],
-          endDate: new Date().toISOString().split('T')[0],
-        }),
-      ]);
-      setStats(statsRes.data);
-      const records = attRes.data as Attendance[];
-      if (Array.isArray(records) && records.length > 0) {
-        setTodayAttendance(records[0]);
-      }
-    } catch {
-      // silently fail
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+    const todayIso = toLocalIsoDate(new Date());
+    const fromIso = monthStartIso();
+    const year = new Date().getFullYear();
+    // Independent sources: one failing must not blank the others.
+    const [dashRes, attRes, balRes, holRes] = await Promise.allSettled([
+      DashboardService.getEmployeeStats(),
+      AttendanceService.getMyAttendance(attendanceQuery(fromIso, todayIso)),
+      LeaveService.getBalance(),
+      OrgService.getHolidays(year),
+    ]);
+    if (dashRes.status === 'fulfilled') setDash(dashRes.value.data);
+    if (attRes.status === 'fulfilled') {
+      const records = onLocalDays(attRes.value.data?.attendances ?? [], fromIso, todayIso);
+      setMonthRecords(records);
+      setTodayAttendance(records.find((r) => toLocalIsoDate(new Date(r.date)) === todayIso) ?? null);
     }
+    if (balRes.status === 'fulfilled') setBalances(toLeaveBalances(balRes.value.data));
+    if (holRes.status === 'fulfilled') {
+      const cal = buildHolidayCalendar(holRes.value.data?.holidays ?? [], year, todayIso);
+      setNextHoliday(cal.next ? { entry: cal.next, days: cal.daysUntilNext ?? 0 } : null);
+    }
+    setLoading(false);
+    setRefreshing(false);
   }, []);
 
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+  // On focus: clocking in on the Attendance screen must not leave a stale
+  // "Clock In" button here.
+  useFocusEffect(
+    useCallback(() => {
+      fetchData();
+    }, [fetchData]),
+  );
 
   const handleClockAction = async () => {
     if (clockingIn) return;
@@ -85,13 +102,14 @@ export default function EmployeeDashboardScreen() {
     try {
       if (!todayAttendance?.clockIn) {
         const res = await AttendanceService.clockIn();
-        setTodayAttendance(res.data);
+        if (res.data?.attendance) setTodayAttendance(res.data.attendance);
         toast.success('Clocked in');
       } else if (!todayAttendance?.clockOut) {
         const res = await AttendanceService.clockOut();
-        setTodayAttendance(res.data);
+        if (res.data?.attendance) setTodayAttendance(res.data.attendance);
         toast.success('Clocked out');
       }
+      fetchData();
     } catch (error: any) {
       toast.error(error?.response?.data?.message || 'Could not update attendance');
     } finally {
@@ -106,13 +124,12 @@ export default function EmployeeDashboardScreen() {
 
   const firstName = user?.employee?.firstName || user?.name || 'there';
   const empId = user?.employee?.employeeId || '—';
-  const leaveBalance =
-    stats?.leaveBalance?.reduce((sum, b) => sum + b.balance, 0) ?? 0;
-  const presentDays =
-    stats?.recentAttendance?.filter((a) => a.status === 'PRESENT').length ?? 0;
-  const totalRecent = stats?.recentAttendance?.length ?? 0;
-  const presentPct = totalRecent > 0 ? (presentDays / totalRecent) * 100 : 0;
-  const leavePct = Math.min(100, (leaveBalance / 24) * 100);
+  const presentDays = monthRecords.filter(isPresent).length;
+  const recordedDays = monthRecords.length;
+  const presentPct = recordedDays > 0 ? (presentDays / recordedDays) * 100 : 0;
+  const leave = leaveTotals(balances ?? []);
+  const leavePct = leave.entitled > 0 ? Math.min(100, (leave.remaining / leave.entitled) * 100) : 0;
+  const upcomingLeaves = dash?.upcomingLeaves ?? [];
 
   const clockLabel = !todayAttendance?.clockIn
     ? 'Clock In'
@@ -238,23 +255,55 @@ export default function EmployeeDashboardScreen() {
           <>
             <StatCard
               title="Present days"
-              value={`${presentDays}${totalRecent ? ` / ${totalRecent}` : ''}`}
-              subtitle="this period"
+              value={presentDays}
+              subtitle="this month"
               icon="checkmark-circle-outline"
               gradient="emeraldTeal"
-              progress={presentPct}
+              progress={recordedDays > 0 ? presentPct : undefined}
             />
             <StatCard
               title="Leave balance"
-              value={leaveBalance}
-              subtitle="days remaining"
+              value={balances ? leave.remaining : '—'}
+              subtitle={leave.entitled > 0 ? `of ${leave.entitled} days` : 'days left'}
               icon="airplane-outline"
               gradient="amberOrange"
-              progress={leavePct}
+              progress={leave.entitled > 0 ? leavePct : undefined}
             />
           </>
         )}
       </View>
+
+      {/* Next holiday */}
+      {nextHoliday && (
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => navigation.navigate('Holidays')}
+          accessibilityRole="button"
+          accessibilityLabel={`Next holiday: ${nextHoliday.entry.name}, ${untilLabel(nextHoliday.days)}. Opens the holiday list.`}
+        >
+          <Card style={styles.holidayCard}>
+            <View style={[styles.holidayIcon, { backgroundColor: Colors.warning + '1F' }]}>
+              <Ionicons name="sunny" size={20} color={Colors.warning} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.holidayEyebrow}>
+                Next holiday · {untilLabel(nextHoliday.days)}
+              </Text>
+              <Text style={styles.holidayName} numberOfLines={1}>
+                {nextHoliday.entry.name}
+              </Text>
+              <Text style={styles.holidayDate}>
+                {parseLocalIsoDate(nextHoliday.entry.iso).toLocaleDateString('en-IN', {
+                  weekday: 'long',
+                  day: 'numeric',
+                  month: 'long',
+                })}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={Colors.textTertiary} />
+          </Card>
+        </TouchableOpacity>
+      )}
 
       {/* Quick links */}
       <Text style={styles.sectionTitle}>Quick actions</Text>
@@ -310,29 +359,47 @@ export default function EmployeeDashboardScreen() {
           onPress={() => navigation.navigate('Support')}
         />
       </View>
+      <View style={styles.quickGrid}>
+        <QuickAction
+          title="Org Chart"
+          icon="git-network-outline"
+          gradient="primary"
+          onPress={() => navigation.navigate('OrgChart')}
+        />
+        <QuickAction
+          title="Fix Punch"
+          icon="construct-outline"
+          gradient="emeraldTeal"
+          onPress={() => navigation.navigate('Attendance', { openFix: true })}
+        />
+        <QuickAction
+          title="Holidays"
+          icon="sunny-outline"
+          gradient="amberOrange"
+          onPress={() => navigation.navigate('Holidays')}
+        />
+        <View style={{ flex: 1 }} />
+      </View>
 
-      {/* Attendance trend sparkline */}
-      {stats?.recentAttendance && stats.recentAttendance.length > 1 && (
+      {/* Hours per day this month */}
+      {monthRecords.length > 1 && (
         <Card>
           <View style={styles.sectionRow}>
             <View>
               <Text style={styles.sectionTitle}>Your activity</Text>
               <Text style={{ fontSize: 11, color: Colors.textSecondary }}>
-                Hours logged in recent attendance
+                Hours logged each day this month
               </Text>
             </View>
             <Badge
-              label={`${presentDays}/${totalRecent} days`}
+              label={`${presentDays}/${recordedDays} days`}
               color={Colors.success}
               size="sm"
             />
           </View>
           <View style={{ marginTop: Spacing.md, alignItems: 'center' }}>
             <Sparkline
-              data={stats.recentAttendance
-                .slice(0, 14)
-                .reverse()
-                .map((a) => a.totalHours || 0)}
+              data={[...monthRecords].reverse().map((a) => a.totalHours || 0)}
               width={300}
               height={64}
               stroke={Colors.primary}
@@ -342,7 +409,7 @@ export default function EmployeeDashboardScreen() {
       )}
 
       {/* Upcoming leaves */}
-      {stats?.upcomingLeaves && stats.upcomingLeaves.length > 0 && (
+      {upcomingLeaves.length > 0 && (
         <>
           <View style={styles.sectionRow}>
             <Text style={styles.sectionTitle}>Upcoming leaves</Text>
@@ -351,7 +418,7 @@ export default function EmployeeDashboardScreen() {
             </TouchableOpacity>
           </View>
           <Card padding="none" style={{ overflow: 'hidden' }}>
-            {stats.upcomingLeaves.slice(0, 3).map((leave, idx) => (
+            {upcomingLeaves.slice(0, 3).map((leave, idx) => (
               <View
                 key={leave.id}
                 style={[
@@ -481,6 +548,18 @@ const makeStyles = (Colors: ThemeColors) => StyleSheet.create({
     color: Colors.primary,
     fontWeight: '600',
   },
+
+  holidayCard: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
+  holidayIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  holidayEyebrow: { fontSize: FontSize.xs, color: Colors.textSecondary, fontWeight: '600' },
+  holidayName: { fontSize: FontSize.md, fontWeight: '700', color: Colors.text, marginTop: 2 },
+  holidayDate: { fontSize: FontSize.xs, color: Colors.textSecondary, marginTop: 2 },
 
   quickGrid: {
     flexDirection: 'row',

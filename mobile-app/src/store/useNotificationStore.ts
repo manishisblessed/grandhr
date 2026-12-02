@@ -23,10 +23,16 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     set({ isLoading: true });
     try {
       const res = await NotificationService.getAll();
-      const notifications = res.data as Notification[];
+      const notifications: Notification[] = Array.isArray(res.data?.notifications)
+        ? res.data.notifications
+        : [];
       set({
         notifications,
-        unreadCount: notifications.filter((n) => !n.isRead).length,
+        // The server counts unread across all notifications, not just this page.
+        unreadCount:
+          typeof res.data?.unreadCount === 'number'
+            ? res.data.unreadCount
+            : notifications.filter((n) => !n.isRead).length,
         isLoading: false,
       });
     } catch {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import Card from '../../components/common/Card';
 import Badge from '../../components/common/Badge';
 import Skeleton from '../../components/common/Skeleton';
@@ -27,6 +27,7 @@ import { useColors } from '../../theme/ThemeProvider';
 import { useThemedStyles } from '../../hooks/useThemedStyles';
 import { LEAVE_STATUS_COLORS } from '../../constants/config';
 import { formatDate } from '../../utils/formatters';
+import { leaveTotals, toLeaveBalances } from '../../utils/leave';
 import { Leave, LeaveBalance, LeaveStatus } from '../../types';
 
 const FILTERS: { label: string; value: LeaveStatus | 'ALL' }[] = [
@@ -60,10 +61,10 @@ export default function LeaveStatusScreen() {
     try {
       const [leavesRes, balRes] = await Promise.all([
         LeaveService.getMyLeaves(),
-        LeaveService.getBalance().catch(() => ({ data: [] })),
+        LeaveService.getBalance().catch(() => null),
       ]);
-      setLeaves(Array.isArray(leavesRes.data) ? leavesRes.data : []);
-      setBalances(Array.isArray(balRes.data) ? (balRes.data as any) : []);
+      setLeaves(Array.isArray(leavesRes.data?.leaves) ? leavesRes.data.leaves : []);
+      setBalances(toLeaveBalances(balRes?.data));
     } catch {
       // silent
     } finally {
@@ -72,9 +73,12 @@ export default function LeaveStatusScreen() {
     }
   }, []);
 
-  useEffect(() => {
-    fetchAll();
-  }, [fetchAll]);
+  // Refetch on focus so a leave applied on the next screen shows on return.
+  useFocusEffect(
+    useCallback(() => {
+      fetchAll();
+    }, [fetchAll]),
+  );
 
   const filtered =
     filter === 'ALL' ? leaves : leaves.filter((l) => l.status === filter);
@@ -85,7 +89,7 @@ export default function LeaveStatusScreen() {
     REJECTED: leaves.filter((l) => l.status === 'REJECTED').length,
   };
 
-  const totalBalance = balances.reduce((s, b) => s + b.balance, 0);
+  const totalBalance = leaveTotals(balances).remaining;
 
   return (
     <ScrollView
@@ -113,7 +117,7 @@ export default function LeaveStatusScreen() {
           <View>
             <Text style={styles.heroLabel}>YOUR LEAVE BALANCE</Text>
             <Text style={styles.heroValue}>{totalBalance}</Text>
-            <Text style={styles.heroSub}>days available across all types</Text>
+            <Text style={styles.heroSub}>days you can take this year</Text>
           </View>
           <View style={styles.heroIconWrap}>
             <Ionicons name="airplane" size={28} color="#fff" />

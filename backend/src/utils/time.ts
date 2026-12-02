@@ -130,6 +130,36 @@ export function dateOnlyKeyInTz(input: string | Date, tz: string): Date {
   return startOfDayInTz(input, tz);
 }
 
+/**
+ * Query-string date range (`?startDate=2026-12-01&endDate=2026-12-31`) as a
+ * half-open UTC window over company-local days, both ends inclusive. A
+ * date-only value means that calendar day in the zone; a full timestamp means
+ * the zone-local day containing it. Either bound may be omitted. Returns null
+ * when a bound is present but is not a usable date.
+ *
+ * Rows are keyed at local midnight (IST midnight is 18:30 UTC the day
+ * before), so reading "2026-12-01" as UTC midnight would drop the 1st's row
+ * and pull in the day after the end date's.
+ */
+export function dateRangeInTz(
+  from: unknown,
+  to: unknown,
+  tz: string,
+): { gte?: Date; lt?: Date } | null {
+  const parse = (v: unknown): Date | undefined | null => {
+    if (v === undefined || v === '') return undefined;
+    if (typeof v !== 'string' || Number.isNaN(Date.parse(v))) return null;
+    return dateOnlyKeyInTz(v, tz);
+  };
+  const start = parse(from);
+  const end = parse(to);
+  if (start === null || end === null) return null;
+  const range: { gte?: Date; lt?: Date } = {};
+  if (start) range.gte = start;
+  if (end) range.lt = dayWindowInTz(end, tz).end;
+  return range;
+}
+
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /** Day of week (0 = Sunday … 6 = Saturday) of the instant in the given zone. */

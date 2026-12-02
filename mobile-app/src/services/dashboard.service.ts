@@ -1,8 +1,8 @@
 import api from './api';
-import { DashboardStats } from '../types';
+import { AdminDashboard, EmployeeDashboard } from '../types';
 
 export const DashboardService = {
-  getAdminStats: () => api.get<DashboardStats>('/dashboard/admin'),
+  getAdminStats: () => api.get<AdminDashboard>('/dashboard/admin'),
 
-  getEmployeeStats: () => api.get<DashboardStats>('/dashboard/employee'),
+  getEmployeeStats: () => api.get<EmployeeDashboard>('/dashboard/employee'),
 };

@@ -36,6 +36,7 @@ import {
 import { payrollApi } from '../../api/payroll';
 import { useAuth } from '../../contexts/AuthContext';
 import { formatCurrency, getInitials } from '../../lib/utils';
+import { deductionLines, payrollBreakdown } from '../../lib/payroll';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -64,9 +65,10 @@ export default function EmployeeSalary() {
   const ytd = useMemo(() => {
     let net = 0, gross = 0, deduct = 0;
     filtered.forEach((p) => {
-      net += p.netSalary || 0;
-      gross += (p.baseSalary || 0) + (p.allowances || 0);
-      deduct += (p.deductions || 0) + (p.tax || 0);
+      const b = payrollBreakdown(p);
+      net += b.net;
+      gross += b.gross;
+      deduct += b.totalDeductions;
     });
     return { net, gross, deduct };
   }, [filtered]);
@@ -93,8 +95,8 @@ export default function EmployeeSalary() {
       {/* YTD */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <YtdCard label="YTD net pay" value={formatCurrency(ytd.net)} sub="After tax + deductions" icon={Wallet} color="from-emerald-500 to-teal-500" />
-        <YtdCard label="YTD gross" value={formatCurrency(ytd.gross)} sub="Base + allowances" icon={TrendingUp} color="from-violet-500 to-indigo-500" />
-        <YtdCard label="YTD deductions" value={formatCurrency(ytd.deduct)} sub="Tax + other" icon={TrendingDown} color="from-rose-500 to-pink-500" />
+        <YtdCard label="YTD gross" value={formatCurrency(ytd.gross)} sub="Salary + allowances" icon={TrendingUp} color="from-violet-500 to-indigo-500" />
+        <YtdCard label="YTD deductions" value={formatCurrency(ytd.deduct)} sub="PF, ESI, PT, TDS + other" icon={TrendingDown} color="from-rose-500 to-pink-500" />
       </div>
 
       {/* Months grid */}
@@ -220,8 +222,7 @@ function PayslipDialog({ slip, onClose }) {
     }
   };
 
-  const totalEarnings = (slip.baseSalary || 0) + (slip.allowances || 0);
-  const totalDeductions = (slip.deductions || 0) + (slip.tax || 0) + (slip.pf || 0) + (slip.esi || 0) + (slip.pt || 0) + (slip.tds || 0);
+  const pay = payrollBreakdown(slip);
 
   return (
     <div className="flex flex-col max-h-[90vh]">
@@ -258,22 +259,36 @@ function PayslipDialog({ slip, onClose }) {
             <PayRow label="Designation" value={employee.designation?.name || '—'} />
             <PayRow label="Department" value={employee.department?.name || '—'} />
             <PayRow label="Date of joining" value={employee.joiningDate ? new Date(employee.joiningDate).toLocaleDateString('en-IN') : '—'} />
-            <PayRow label="Pay date" value={new Date(slip.updatedAt || slip.createdAt).toLocaleDateString('en-IN')} />
+            <PayRow label="Pay date" value={new Date(slip.paidDate || slip.updatedAt || slip.createdAt).toLocaleDateString('en-IN')} />
           </div>
 
-          {/* Earnings + deductions */}
+          {/* Earnings + deductions (each amount once — see lib/payroll) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
             <div>
               <h3 className="text-xs uppercase tracking-widest text-slate-500 font-semibold pb-2 border-b">Earnings</h3>
-              <PayLine label="Base salary" amount={slip.baseSalary} />
-              <PayLine label="Allowances" amount={slip.allowances} />
-              <PayLine label="Total earnings" amount={totalEarnings} bold />
+              {pay.shape === 'gross' ? (
+                <>
+                  <PayLine label="Gross pay (attendance-adjusted)" amount={pay.gross} />
+                  {pay.allowances > 0 && (
+                    <p className="text-[11px] text-slate-500 -mt-1 pb-1">
+                      Includes allowances of {formatCurrency(pay.allowances)} a month
+                    </p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <PayLine label="Base salary" amount={pay.base} />
+                  <PayLine label="Allowances" amount={pay.allowances} />
+                </>
+              )}
+              <PayLine label="Total earnings" amount={pay.gross} bold />
             </div>
             <div>
               <h3 className="text-xs uppercase tracking-widest text-slate-500 font-semibold pb-2 border-b">Deductions</h3>
-              <PayLine label="Tax (TDS)" amount={slip.tax} negative />
-              <PayLine label="Other deductions" amount={slip.deductions} negative />
-              <PayLine label="Total deductions" amount={totalDeductions} negative bold />
+              {deductionLines(pay).map(([label, amount]) => (
+                <PayLine key={label} label={label} amount={amount} negative />
+              ))}
+              <PayLine label="Total deductions" amount={pay.totalDeductions} negative bold />
             </div>
           </div>
 

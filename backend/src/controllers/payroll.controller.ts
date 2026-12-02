@@ -8,6 +8,7 @@ import prisma, { toNumber } from '../lib/prisma';
 import { companyWhere, employeeCompanyWhere, findEmployeeInScope, ownsCompany } from '../utils/scope';
 import { clampLimit } from '../utils/pagination';
 import { PayrollService } from '../modules/payroll/services/payroll.service';
+import { applyPayrollEdit, payrollBreakdown } from '../utils/payrollMath';
 
 const MONTH_LABELS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -46,14 +47,13 @@ const notifyPayslipReady = async (payrollId: string) => {
       '/employee/salary',
     );
 
+    const money = payrollBreakdown(payroll);
     const rendered = renderPayslipReadyEmail({
       employeeName,
       monthLabel: label,
-      baseSalary: toNumber(payroll.baseSalary),
-      allowances: toNumber(payroll.allowances),
-      deductions: toNumber(payroll.deductions),
-      tax: toNumber(payroll.tax),
-      netSalary: toNumber(payroll.netSalary),
+      grossPay: money.gross,
+      totalDeductions: money.totalDeductions,
+      netSalary: money.net,
     });
 
     sendRenderedEmail(payroll.employee.user.email, rendered).catch((err) =>
@@ -308,8 +308,9 @@ export const getPayrollById = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Payroll not found' });
     }
 
-    // Check if user has access (own payroll or any HR-level role)
-    const HR_ROLES = ['SUPER_ADMIN', 'COMPANY_ADMIN', 'HR', 'MANAGER'];
+    // Own payroll, or a role with payroll permissions. Managers have none
+    // (no PAYROLL_VIEW), so they can't read a colleague's pay by id either.
+    const HR_ROLES = ['SUPER_ADMIN', 'COMPANY_ADMIN', 'HR'];
     if (!HR_ROLES.includes(userRole) && payroll.employee.userId !== userId) {
       return res.status(403).json({ message: 'Access denied' });
     }
@@ -330,7 +331,8 @@ const updatePayrollSchema = z.object({
   esi: z.number().optional(),
   pt: z.number().optional(),
   tds: z.number().optional(),
-  notes: z.string().optional(),
+  // The web editor sends null for "no notes".
+  notes: z.string().nullable().optional(),
 });
 
 export const updatePayroll = async (req: AuthRequest, res: Response) => {
@@ -356,27 +358,15 @@ export const updatePayroll = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'This payroll record is locked and cannot be modified' });
     }
 
-    // Recalculate net salary if financial fields are updated
-    const financialUpdate: any = { ...updateData };
-    if (
-      updateData.baseSalary !== undefined ||
-      updateData.allowances !== undefined ||
-      updateData.deductions !== undefined ||
-      updateData.tax !== undefined ||
-      updateData.pf !== undefined ||
-      updateData.esi !== undefined ||
-      updateData.pt !== undefined ||
-      updateData.tds !== undefined
-    ) {
-      const baseSalary = toNumber(updateData.baseSalary ?? previous.baseSalary);
-      const allowances = toNumber(updateData.allowances ?? previous.allowances);
-      const deductions = toNumber(updateData.deductions ?? previous.deductions);
-      const tax = toNumber(updateData.tax ?? previous.tax);
-      const pf = toNumber(updateData.pf ?? (previous as any).pf);
-      const esi = toNumber(updateData.esi ?? (previous as any).esi);
-      const pt = toNumber(updateData.pt ?? (previous as any).pt);
-      const tds = toNumber(updateData.tds ?? (previous as any).tds);
-      financialUpdate.netSalary = baseSalary + allowances - deductions - tax - pf - esi - pt - tds;
+    // Amounts are re-derived only when one actually changes, and in the row's
+    // own shape (see utils/payrollMath). The web editor resends every figure
+    // on a status-only save; recomputing a generated row with the itemised
+    // formula used to inflate net pay by the allowances and statutory lines.
+    const { baseSalary, allowances, deductions, tax, pf, esi, pt, tds, ...otherFields } = updateData;
+    const amounts = applyPayrollEdit(previous, { baseSalary, allowances, deductions, tax, pf, esi, pt, tds });
+    const financialUpdate: any = { ...otherFields, ...(amounts || {}) };
+    if (updateData.status === 'PAID' && previous.status !== 'PAID' && !previous.paidDate) {
+      financialUpdate.paidDate = new Date();
     }
 
     const payroll = await prisma.payroll.update({
@@ -529,7 +519,20 @@ export const downloadPayslipPdf = async (req: AuthRequest, res: Response) => {
     const { renderTextToPdf } = await import('../services/pdf.service');
     const e = payroll.employee;
     const label = `${MONTH_NAMES[payroll.month - 1] || payroll.month} ${payroll.year}`;
-    const gross = toNumber(payroll.baseSalary) + toNumber(payroll.allowances);
+    // Each amount once: generated rows already carry allowances inside gross
+    // and PF/ESI/PT/TDS inside total deductions.
+    const m = payrollBreakdown(payroll);
+    const earnings =
+      m.shape === 'gross'
+        ? [
+            `  Gross pay (attendance-adjusted): ${inr(m.gross)}`,
+            ...(m.allowances > 0 ? [`    includes allowances of ${inr(m.allowances)} a month`] : []),
+          ]
+        : [
+            `  Base salary: ${inr(payroll.baseSalary)}`,
+            `  Allowances: ${inr(m.allowances)}`,
+            `  Gross pay: ${inr(m.gross)}`,
+          ];
     const lines = [
       `${e.company?.name || 'GrandHR'}`,
       `PAYSLIP — ${label}`,
@@ -539,20 +542,21 @@ export const downloadPayslipPdf = async (req: AuthRequest, res: Response) => {
       `Status: ${payroll.status}${payroll.paidDate ? `    Paid on: ${payroll.paidDate.toISOString().slice(0, 10)}` : ''}`,
       '',
       'EARNINGS',
-      `  Base salary (attendance-adjusted): ${inr(payroll.baseSalary)}`,
-      `  Allowances: ${inr(payroll.allowances)}`,
-      `  Gross: ${inr(gross)}`,
+      ...earnings,
       '',
       'DEDUCTIONS',
-      `  Provident Fund (PF): ${inr(payroll.pf)}`,
-      `  ESI: ${inr(payroll.esi)}`,
-      `  Professional Tax: ${inr(payroll.pt)}`,
-      `  TDS: ${inr(payroll.tds)}`,
-      `  Total deductions: ${inr(payroll.deductions)}`,
+      `  Provident Fund (PF): ${inr(m.pf)}`,
+      `  ESI: ${inr(m.esi)}`,
+      `  Professional Tax: ${inr(m.pt)}`,
+      `  TDS: ${inr(m.tds)}`,
+      ...(m.incomeTax > 0 ? [`  Income tax: ${inr(m.incomeTax)}`] : []),
+      ...(m.otherDeductions > 0 ? [`  Other deductions: ${inr(m.otherDeductions)}`] : []),
+      `  Total deductions: ${inr(m.totalDeductions)}`,
       '',
-      `NET PAY: ${inr(payroll.netSalary)}`,
+      `NET PAY: ${inr(m.net)}`,
       '',
-      `Payable days: ${payroll.attendanceDays ?? '—'}    Leave days: ${payroll.leaveDays ?? '—'}    LOP days: ${payroll.lopDays ?? '—'}`,
+      // attendanceDays is the month's present-day count, not payable days.
+      `Days present: ${payroll.attendanceDays ?? '—'}    Leave days: ${payroll.leaveDays ?? '—'}    Unpaid (LOP) days: ${payroll.lopDays ?? '—'}`,
       '',
       'This is a system-generated payslip and does not require a signature.',
     ].join('\n');

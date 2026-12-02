@@ -46,6 +46,7 @@ import {
 } from '../../components/ui/select';
 
 import { leavesApi } from '../../api/leaves';
+import { useAuth } from '../../contexts/AuthContext';
 import { formatDate, getInitials, cn } from '../../lib/utils';
 
 const LEAVE_LABELS = {
@@ -77,6 +78,9 @@ const STATUS_META = {
 
 export default function HRLeavesQueue() {
   const qc = useQueryClient();
+  // The server sends a manager only their direct reports' requests.
+  const { role } = useAuth();
+  const isManager = role === 'MANAGER';
   const [tab, setTab] = useState('PENDING');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -179,7 +183,9 @@ export default function HRLeavesQueue() {
             Leave requests
           </h1>
           <p className="text-muted-foreground mt-1">
-            Approve or reject pending requests — employees get notified instantly via email + in-app.
+            {isManager
+              ? 'Requests from people who report to you. They get notified as soon as you decide.'
+              : 'Approve or reject pending requests — employees get notified instantly via email + in-app.'}
           </p>
         </div>
         {kpis.pending > 0 && (

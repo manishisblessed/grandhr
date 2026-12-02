@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import Card from '../../components/common/Card';
 import Badge from '../../components/common/Badge';
 import Skeleton from '../../components/common/Skeleton';
@@ -18,6 +19,8 @@ import EmptyState from '../../components/common/EmptyState';
 import Button from '../../components/common/Button';
 import { useToast } from '../../components/common/Toast';
 import { LeaveService } from '../../services/leave.service';
+import { AttendanceService } from '../../services/attendance.service';
+import { useAuthStore } from '../../store/useAuthStore';
 import {
   FontSize,
   Spacing,
@@ -62,24 +65,51 @@ export default function LeaveManagementScreen() {
   const [selected, setSelected] = useState<Leave | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [processing, setProcessing] = useState(false);
+  const navigation = useNavigation<any>();
+  const [pendingFixes, setPendingFixes] = useState(0);
+  const myEmployeeId = useAuthStore((s) => s.user?.employee?.id) ?? null;
+  const role = useAuthStore((s) => s.user?.role);
+  // Mirrors the server: HR and managers can't decide their own requests.
+  const canDecideOwn = role === 'COMPANY_ADMIN' || role === 'SUPER_ADMIN';
+  const isMine = (l: Leave) =>
+    !!myEmployeeId && (l.employeeId || l.employee?.id) === myEmployeeId;
+  const canDecide = (l: Leave) => l.status === 'PENDING' && (canDecideOwn || !isMine(l));
 
   const fetchAll = useCallback(async () => {
     try {
-      const res = await LeaveService.getAll();
-      const data = Array.isArray(res.data) ? res.data : [];
+      // Everything pending (the queue) plus the latest decisions. Fetched
+      // separately so an old pending request can't fall outside the newest 100.
+      const [pendingRes, recentRes] = await Promise.all([
+        LeaveService.getAll({ status: 'PENDING' }),
+        LeaveService.getAll(),
+      ]);
+      const byId = new Map<string, Leave>();
+      for (const l of [...(pendingRes.data?.leaves ?? []), ...(recentRes.data?.leaves ?? [])]) {
+        byId.set(l.id, l);
+      }
+      const data = [...byId.values()].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
       setAllLeaves(data);
       setLeaves(data);
     } catch {
-      // silent
+      // keep the last list
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => {
-    fetchAll();
-  }, [fetchAll]);
+  // Refresh on focus: opening this from a notification or coming back from
+  // the punch-fix queue should show the current state.
+  useFocusEffect(
+    useCallback(() => {
+      fetchAll();
+      AttendanceService.getPunchFixes('PENDING')
+        .then((res) => setPendingFixes(res.data?.requests?.length ?? 0))
+        .catch(() => {});
+    }, [fetchAll]),
+  );
 
   const filtered =
     filter === 'ALL' ? leaves : leaves.filter((l) => l.status === filter);
@@ -148,6 +178,10 @@ export default function LeaveManagementScreen() {
         >
           <Text style={styles.heroEyebrow}>LEAVE QUEUE</Text>
           <Text style={styles.heroTitle}>Approvals dashboard</Text>
+          {role === 'MANAGER' && (
+            // The server sends a manager only their direct reports' requests.
+            <Text style={styles.heroSub}>Requests from people who report to you.</Text>
+          )}
           <View style={styles.heroStats}>
             <View style={styles.heroStat}>
               <Text style={styles.heroStatValue}>{counts.PENDING}</Text>
@@ -165,6 +199,37 @@ export default function LeaveManagementScreen() {
             </View>
           </View>
         </LinearGradient>
+
+        <TouchableOpacity
+          style={styles.myLeaveBanner}
+          activeOpacity={0.85}
+          onPress={() => navigation.navigate('MyLeaves')}
+          accessibilityRole="button"
+          accessibilityLabel="My leave: apply for leave or check your requests"
+        >
+          <Ionicons name="calendar-outline" size={18} color={Colors.primary} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.myLeaveTitle}>My leave</Text>
+            <Text style={styles.myLeaveSub}>Apply for leave or check your own requests</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={Colors.primary} />
+        </TouchableOpacity>
+
+        {pendingFixes > 0 && (
+          <TouchableOpacity
+            style={styles.fixBanner}
+            activeOpacity={0.85}
+            onPress={() => navigation.navigate('PunchFixes')}
+            accessibilityRole="button"
+          >
+            <Ionicons name="construct-outline" size={18} color={Colors.warning} />
+            <Text style={styles.fixBannerText}>
+              {pendingFixes} punch-fix request{pendingFixes > 1 ? 's' : ''} waiting
+            </Text>
+            <Text style={styles.fixBannerLink}>Review</Text>
+            <Ionicons name="chevron-forward" size={16} color={Colors.primary} />
+          </TouchableOpacity>
+        )}
 
         {/* Filter tabs */}
         <ScrollView
@@ -235,6 +300,7 @@ export default function LeaveManagementScreen() {
               const empName = l.employee
                 ? `${l.employee.firstName} ${l.employee.lastName}`
                 : 'Employee';
+              const mine = isMine(l);
               return (
                 <Card key={l.id}>
                   <View style={styles.itemHead}>
@@ -249,6 +315,7 @@ export default function LeaveManagementScreen() {
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={styles.empName} numberOfLines={1}>
                         {empName}
+                        {mine ? <Text style={styles.youTag}>  (you)</Text> : null}
                       </Text>
                       <Text style={styles.empMeta} numberOfLines={1}>
                         {l.employee?.employeeId} ·{' '}
@@ -284,7 +351,16 @@ export default function LeaveManagementScreen() {
                     </Text>
                   ) : null}
 
-                  {l.status === 'PENDING' && (
+                  {l.status === 'PENDING' && !canDecide(l) && (
+                    <View style={styles.ownNote}>
+                      <Ionicons name="information-circle-outline" size={16} color={Colors.textSecondary} />
+                      <Text style={styles.ownNoteText}>
+                        Your own request. A company admin will review it.
+                      </Text>
+                    </View>
+                  )}
+
+                  {canDecide(l) && (
                     <View style={styles.actions}>
                       <TouchableOpacity
                         style={[styles.actionBtn, styles.rejectBtn]}
@@ -404,7 +480,13 @@ export default function LeaveManagementScreen() {
                   </Text>
                 </View>
 
-                {selected.status === 'PENDING' && (
+                {selected.status === 'PENDING' && !canDecide(selected) && (
+                  <Text style={modalStyles.ownNote}>
+                    This is your own request, so a company admin will review it.
+                  </Text>
+                )}
+
+                {canDecide(selected) && (
                   <>
                     <Text style={modalStyles.detailLabel}>
                       Rejection reason{' '}
@@ -427,7 +509,7 @@ export default function LeaveManagementScreen() {
               </ScrollView>
             )}
 
-            {selected?.status === 'PENDING' && (
+            {selected && canDecide(selected) && (
               <View style={modalStyles.footer}>
                 <Button
                   title="Reject"
@@ -475,6 +557,7 @@ const makeStyles = (Colors: ThemeColors) => StyleSheet.create({
     fontWeight: '800',
     marginTop: 4,
   },
+  heroSub: { color: 'rgba(255,255,255,0.9)', fontSize: FontSize.sm, marginTop: 4, lineHeight: 19 },
   heroStats: {
     flexDirection: 'row',
     marginTop: Spacing.lg,
@@ -494,6 +577,43 @@ const makeStyles = (Colors: ThemeColors) => StyleSheet.create({
     height: 36,
     backgroundColor: 'rgba(255,255,255,0.2)',
   },
+
+  fixBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    backgroundColor: Colors.warningLight,
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+    borderColor: Colors.warning + '40',
+    padding: Spacing.md,
+  },
+  fixBannerText: { flex: 1, fontSize: FontSize.sm, fontWeight: '600', color: Colors.text },
+  fixBannerLink: { fontSize: FontSize.sm, fontWeight: '700', color: Colors.primary },
+
+  myLeaveBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+    borderColor: Colors.borderLight,
+    padding: Spacing.md,
+  },
+  myLeaveTitle: { fontSize: FontSize.sm, fontWeight: '700', color: Colors.text },
+  myLeaveSub: { fontSize: FontSize.xs, color: Colors.textSecondary, marginTop: 2 },
+  youTag: { fontSize: FontSize.xs, fontWeight: '600', color: Colors.primary },
+  ownNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: Spacing.md,
+    paddingTop: Spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: Colors.borderLight,
+  },
+  ownNoteText: { flex: 1, fontSize: FontSize.xs, color: Colors.textSecondary },
 
   filterRow: { gap: Spacing.sm, paddingVertical: 2 },
   filterChip: {
@@ -675,6 +795,14 @@ const makeModalStyles = (Colors: ThemeColors) => StyleSheet.create({
     marginBottom: Spacing.lg,
   },
   reasonText: { fontSize: FontSize.sm, color: Colors.text, lineHeight: 20 },
+  ownNote: {
+    fontSize: FontSize.sm,
+    color: Colors.textSecondary,
+    backgroundColor: Colors.infoLight,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    marginBottom: Spacing.md,
+  },
   input: {
     backgroundColor: Colors.surfaceMuted,
     borderRadius: BorderRadius.md,

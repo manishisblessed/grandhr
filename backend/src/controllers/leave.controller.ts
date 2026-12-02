@@ -5,7 +5,14 @@ import { sendRenderedEmail } from '../utils/email.util';
 import { renderLeaveDecisionEmail } from '../utils/email-templates';
 import { createNotificationHelper } from './notification.controller';
 import prisma from '../lib/prisma';
-import { employeeCompanyWhere, ownsCompany } from '../utils/scope';
+import {
+  approvalScope,
+  approvalScopeEmployeeWhere,
+  canDecideOwnRequest,
+  employeeCompanyWhere,
+  inApprovalScope,
+  ownsCompany,
+} from '../utils/scope';
 import { clampLimit } from '../utils/pagination';
 import { LeaveBalanceService } from '../modules/leave/services/leave-balance.service';
 import { LeaveType } from '@prisma/client';
@@ -155,6 +162,10 @@ export const getLeaves = async (req: AuthRequest, res: Response) => {
     if (type) where.type = type;
 
     Object.assign(where, employeeCompanyWhere(req));
+    // HR and admins see the company; a manager sees their team; anyone else
+    // only their own (this route used to list everyone's leave to any user).
+    const team = approvalScopeEmployeeWhere(await approvalScope(req));
+    if (Object.keys(team).length) where.employee = { ...(where.employee || {}), ...team };
 
     const [leaves, total] = await Promise.all([
       prisma.leave.findMany({
@@ -232,6 +243,8 @@ export const getLeaveById = async (req: AuthRequest, res: Response) => {
             employeeId: true,
             designation: true,
             companyId: true,
+            managerId: true,
+            userId: true,
           },
         },
       },
@@ -245,7 +258,13 @@ export const getLeaveById = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Leave not found' });
     }
 
-    res.json({ leave });
+    // Same rule as the list: your own, your team's (manager) or anyone's (HR).
+    const { managerId, userId, ...employee } = leave.employee;
+    if (userId !== req.userId && !inApprovalScope(await approvalScope(req), { id: employee.id, managerId })) {
+      return res.status(404).json({ message: 'Leave not found' });
+    }
+
+    res.json({ leave: { ...leave, employee } });
   } catch (error: any) {
     res.status(500).json({ message: error.message || 'Failed to fetch leave' });
   }
@@ -273,7 +292,7 @@ export const updateLeaveStatus = async (req: AuthRequest, res: Response) => {
     // Verify company ownership before updating
     const existingLeave = await prisma.leave.findUnique({
       where: { id },
-      include: { employee: { select: { companyId: true, managerId: true } } },
+      include: { employee: { select: { companyId: true, managerId: true, userId: true } } },
     });
     if (!existingLeave) {
       return res.status(404).json({ message: 'Leave not found' });
@@ -281,18 +300,19 @@ export const updateLeaveStatus = async (req: AuthRequest, res: Response) => {
     if (!ownsCompany(req, existingLeave.employee?.companyId)) {
       return res.status(404).json({ message: 'Leave not found' });
     }
+    // Approving your own leave signs off your own paid time off. Withdrawing it
+    // is fine (that's what /cancel does too).
+    if (status !== 'CANCELLED' && existingLeave.employee?.userId === req.userId && !canDecideOwnRequest(req)) {
+      return res.status(403).json({
+        message: "You can't approve or reject your own leave. A company admin will review it.",
+      });
+    }
 
     // Manager approval routing: a MANAGER may only act on their own team's
     // requests. HR / company / super admins can act on anyone in the company.
-    if (req.userRole === 'MANAGER') {
-      const approver = await prisma.user.findUnique({
-        where: { id: req.userId! },
-        select: { employee: { select: { id: true } } },
-      });
-      const approverEmployeeId = approver?.employee?.id;
-      if (!approverEmployeeId || existingLeave.employee?.managerId !== approverEmployeeId) {
-        return res.status(403).json({ message: 'You can only approve leaves for your own team.' });
-      }
+    const scope = await approvalScope(req);
+    if (!inApprovalScope(scope, { id: existingLeave.employeeId, managerId: existingLeave.employee?.managerId })) {
+      return res.status(403).json({ message: 'You can only approve leaves for your own team.' });
     }
 
     const oldStatus = existingLeave.status;

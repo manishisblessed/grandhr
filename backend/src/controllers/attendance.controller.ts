@@ -2,10 +2,19 @@ import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
-import { employeeCompanyWhere, ownsCompany } from '../utils/scope';
+import {
+  approvalScope,
+  approvalScopeEmployeeWhere,
+  canDecideOwnRequest,
+  companyWhere,
+  employeeCompanyWhere,
+  inApprovalScope,
+  ownsCompany,
+} from '../utils/scope';
 import { clampLimit } from '../utils/pagination';
 import { AttendanceService } from '../modules/attendance/services/attendance.service';
-import { DEFAULT_TIMEZONE, dateOnlyKeyInTz, dayWindowInTz } from '../utils/time';
+import { DEFAULT_TIMEZONE, dateOnlyKeyInTz, dateRangeInTz, dayWindowInTz } from '../utils/time';
+import { createNotificationHelper } from './notification.controller';
 
 /** Timezone of the calling HR user's company (falls back to the default). */
 async function requestTimezone(req: AuthRequest): Promise<string> {
@@ -103,12 +112,10 @@ export const getMyAttendance = async (req: AuthRequest, res: Response) => {
       employeeId: user.employee.id,
     };
 
-    if (startDate && endDate) {
-      where.date = {
-        gte: new Date(startDate as string),
-        lte: new Date(endDate as string),
-      };
-    }
+    // Dates are company-local calendar days, both ends included.
+    const range = dateRangeInTz(startDate, endDate, await requestTimezone(req));
+    if (!range) return res.status(400).json({ message: 'startDate and endDate must be dates (YYYY-MM-DD)' });
+    if (range.gte || range.lt) where.date = range;
 
     const [attendances, total] = await Promise.all([
       prisma.attendance.findMany({
@@ -146,12 +153,10 @@ export const getAttendance = async (req: AuthRequest, res: Response) => {
     // cannot read another company's attendance by guessing an employee id.
     const where: any = { employeeId, ...employeeCompanyWhere(req) };
 
-    if (startDate && endDate) {
-      where.date = {
-        gte: new Date(startDate as string),
-        lte: new Date(endDate as string),
-      };
-    }
+    // Dates are company-local calendar days, both ends included.
+    const range = dateRangeInTz(startDate, endDate, await requestTimezone(req));
+    if (!range) return res.status(400).json({ message: 'startDate and endDate must be dates (YYYY-MM-DD)' });
+    if (range.gte || range.lt) where.date = range;
 
     const [attendances, total] = await Promise.all([
       prisma.attendance.findMany({
@@ -443,6 +448,42 @@ export const updateAttendance = async (req: AuthRequest, res: Response) => {
 // (creating it when the day had none).
 // ---------------------------------------------------------------------------
 
+const dayLabel = (date: Date, tz: string) =>
+  new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: tz }).format(date);
+
+/** Tell the employee's manager and the company's HR/admins about a new punch-fix request. */
+async function notifyRegularizationApprovers(
+  employee: { companyId: string | null; managerId: string | null; firstName: string; lastName: string },
+  requesterUserId: string,
+  label: string,
+) {
+  if (!employee.companyId) return;
+  const recipients = new Set<string>();
+  if (employee.managerId) {
+    const manager = await prisma.employee.findUnique({
+      where: { id: employee.managerId },
+      select: { userId: true },
+    });
+    if (manager?.userId) recipients.add(manager.userId);
+  }
+  const approvers = await prisma.user.findMany({
+    where: { companyId: employee.companyId, role: { in: ['COMPANY_ADMIN', 'HR'] as const }, isActive: true },
+    select: { id: true },
+  });
+  approvers.forEach((u) => recipients.add(u.id));
+  recipients.delete(requesterUserId);
+
+  for (const userId of recipients) {
+    await createNotificationHelper(
+      userId,
+      'Punch-fix request',
+      `${employee.firstName} ${employee.lastName} asked to correct their attendance for ${label}.`,
+      'ATTENDANCE',
+      '/hr/attendance',
+    );
+  }
+}
+
 const regularizationSchema = z.object({
   date: z.string().refine((s) => !Number.isNaN(Date.parse(s)), 'Invalid date'),
   clockIn: z.string().refine((s) => !Number.isNaN(Date.parse(s)), 'Invalid clock-in').optional(),
@@ -496,6 +537,12 @@ export const requestRegularization = async (req: AuthRequest, res: Response) => 
       });
     }
 
+    try {
+      await notifyRegularizationApprovers(employee, req.userId!, dayLabel(dateKey, tz));
+    } catch (err) {
+      console.warn('[attendance] punch-fix notification failed:', err);
+    }
+
     res.status(201).json({ message: 'Regularization request submitted', regularization });
   } catch (error: any) {
     if (error instanceof z.ZodError) return res.status(400).json({ message: error.errors[0]?.message || 'Invalid input' });
@@ -524,10 +571,19 @@ export const getMyRegularizations = async (req: AuthRequest, res: Response) => {
 export const listRegularizations = async (req: AuthRequest, res: Response) => {
   try {
     const { status = 'PENDING' } = req.query;
+    // AttendanceRegularization has no employee relation, so a nested
+    // employee.companyId filter is rejected by Prisma: scope by employee ids.
+    // A manager's queue holds their team only.
+    const employees = await prisma.employee.findMany({
+      where: { ...companyWhere(req), ...approvalScopeEmployeeWhere(await approvalScope(req)) },
+      select: { id: true, firstName: true, lastName: true, employeeId: true },
+    });
+    if (employees.length === 0) return res.json({ requests: [] });
+    const byId = new Map(employees.map((e) => [e.id, e]));
     const requests = await prisma.attendanceRegularization.findMany({
       where: {
         ...(status && status !== 'ALL' ? { status: String(status) } : {}),
-        ...employeeCompanyWhere(req),
+        employeeId: { in: [...byId.keys()] },
       },
       include: {
         attendance: { select: { id: true, status: true, clockIn: true, clockOut: true } },
@@ -535,15 +591,6 @@ export const listRegularizations = async (req: AuthRequest, res: Response) => {
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
-    // Attach employee names (regularization has no direct employee relation).
-    const employeeIds = [...new Set(requests.map((r) => r.employeeId))];
-    const employees = employeeIds.length
-      ? await prisma.employee.findMany({
-          where: { id: { in: employeeIds }, ...(req.companyId ? { companyId: req.companyId } : {}) },
-          select: { id: true, firstName: true, lastName: true, employeeId: true },
-        })
-      : [];
-    const byId = new Map(employees.map((e) => [e.id, e]));
     res.json({
       requests: requests.map((r) => ({ ...r, employee: byId.get(r.employeeId) || null })),
     });
@@ -571,12 +618,33 @@ export const processRegularizationRequest = async (req: AuthRequest, res: Respon
     if (regularization.status !== 'PENDING') {
       return res.status(400).json({ message: `Request is already ${regularization.status.toLowerCase()}` });
     }
+    if (employee.userId === req.userId && !canDecideOwnRequest(req)) {
+      return res.status(403).json({
+        message: "You can't approve or reject your own punch fix. A company admin will review it.",
+      });
+    }
+    if (!inApprovalScope(await approvalScope(req), employee)) {
+      return res.status(403).json({ message: 'You can only approve punch fixes for your own team.' });
+    }
+
+    const label = dayLabel(regularization.date, await requestTimezone(req));
+    const notifyEmployee = async (title: string, message: string) => {
+      try {
+        await createNotificationHelper(employee.userId, title, message, 'ATTENDANCE', '/employee/attendance');
+      } catch (err) {
+        console.warn('[attendance] punch-fix decision notification failed:', err);
+      }
+    };
 
     if (action === 'REJECT') {
       const updated = await prisma.attendanceRegularization.update({
         where: { id: regularization.id },
         data: { status: 'REJECTED', rejectedReason: rejectedReason || null, approvedBy: req.userId || null },
       });
+      await notifyEmployee(
+        'Punch fix rejected',
+        `Your attendance correction for ${label} was rejected${rejectedReason ? `: ${rejectedReason}` : '.'}`,
+      );
       return res.json({ message: 'Regularization rejected', regularization: updated });
     }
 
@@ -626,6 +694,7 @@ export const processRegularizationRequest = async (req: AuthRequest, res: Respon
       return updated;
     });
 
+    await notifyEmployee('Punch fix approved', `Your attendance for ${label} has been corrected.`);
     res.json({ message: 'Regularization approved — attendance updated', regularization: result });
   } catch (error: any) {
     if (error instanceof z.ZodError) return res.status(400).json({ message: error.errors[0]?.message || 'Invalid input' });

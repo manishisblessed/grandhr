@@ -19,6 +19,7 @@ import { FontSize, Spacing, ThemeColors } from '../../constants/theme';
 import { useColors } from '../../theme/ThemeProvider';
 import { useThemedStyles } from '../../hooks/useThemedStyles';
 import { formatCurrency } from '../../utils/formatters';
+import { deductionLines, payrollBreakdown } from '../../utils/payroll';
 import { Payroll } from '../../types';
 
 const MONTHS = [
@@ -27,6 +28,7 @@ const MONTHS = [
 ];
 
 const buildStatusColors = (Colors: ThemeColors): Record<string, string> => ({
+  PENDING: Colors.warning,
   DRAFT: Colors.warning,
   PROCESSED: Colors.info,
   PAID: Colors.success,
@@ -59,7 +61,7 @@ export default function SalarySlipScreen() {
   const fetchPayrolls = useCallback(async () => {
     try {
       const res = await PayrollService.getMyPayrolls();
-      setPayrolls(Array.isArray(res.data) ? res.data : []);
+      setPayrolls(Array.isArray(res.data?.payrolls) ? res.data.payrolls : []);
     } catch {
       // silent
     } finally {
@@ -74,7 +76,11 @@ export default function SalarySlipScreen() {
 
   if (loading) return <LoadingSpinner message="Loading salary slips..." />;
 
-  const renderItem = ({ item }: { item: Payroll }) => (
+  const renderItem = ({ item }: { item: Payroll }) => {
+    // Each amount once: generated payslips carry allowances inside gross pay
+    // and PF/ESI/PT/TDS inside total deductions.
+    const pay = payrollBreakdown(item);
+    return (
     <Card style={styles.item}>
       <View style={styles.itemHeader}>
         <Text style={styles.period}>
@@ -88,28 +94,36 @@ export default function SalarySlipScreen() {
       </View>
 
       <View style={styles.breakdown}>
-        <Row label="Basic Salary" value={formatCurrency(item.baseSalary)} />
-        <Row
-          label="Allowances"
-          value={`+ ${formatCurrency(item.allowances)}`}
-          color={Colors.success}
-        />
-        <Row
-          label="Deductions"
-          value={`- ${formatCurrency(item.deductions)}`}
-          color={Colors.error}
-        />
-        {item.pf > 0 && (
-          <Row label="PF" value={`- ${formatCurrency(item.pf)}`} color={Colors.error} />
+        {pay.shape === 'gross' ? (
+          <Row label="Gross pay" value={formatCurrency(pay.gross)} />
+        ) : (
+          <>
+            <Row label="Basic salary" value={formatCurrency(pay.base)} />
+            {pay.allowances > 0 && (
+              <Row label="Allowances" value={`+ ${formatCurrency(pay.allowances)}`} color={Colors.success} />
+            )}
+          </>
         )}
-        {item.tds > 0 && (
-          <Row label="TDS" value={`- ${formatCurrency(item.tds)}`} color={Colors.error} />
+        {deductionLines(pay).map((line) => (
+          <Row
+            key={line.label}
+            label={line.label}
+            value={`- ${formatCurrency(line.amount)}`}
+            color={Colors.error}
+          />
+        ))}
+        {pay.totalDeductions > 0 && (
+          <Row
+            label="Total deductions"
+            value={`- ${formatCurrency(pay.totalDeductions)}`}
+            color={Colors.error}
+          />
         )}
       </View>
 
       <View style={styles.netRow}>
         <Text style={styles.netLabel}>Net Salary</Text>
-        <Text style={styles.netValue}>{formatCurrency(item.netSalary)}</Text>
+        <Text style={styles.netValue}>{formatCurrency(pay.net)}</Text>
       </View>
 
       <TouchableOpacity
@@ -129,7 +143,8 @@ export default function SalarySlipScreen() {
         </Text>
       </TouchableOpacity>
     </Card>
-  );
+    );
+  };
 
   return (
     <FlatList

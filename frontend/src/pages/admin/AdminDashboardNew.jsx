@@ -16,6 +16,7 @@ import {
   Mail,
   Send,
   ArrowRight,
+  Network,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -56,6 +57,9 @@ const quickActions = [
 export default function AdminDashboardNew() {
   const { user } = useAuth();
   const firstName = user?.employee?.firstName || 'there';
+  // Managers approve leave for their direct reports only and can't see payroll,
+  // so the server sends them teamSize instead of payroll totals.
+  const isManager = user?.role === 'MANAGER';
 
   const {
     data: dashResponse,
@@ -164,16 +168,26 @@ export default function AdminDashboardNew() {
           icon={Plane}
           label="Pending leaves"
           value={stats?.pendingLeaves ?? 0}
-          delta="Awaiting approval"
+          delta={isManager ? 'From your team' : 'Awaiting approval'}
           color="from-amber-500 to-orange-500"
         />
-        <KpiCard
-          icon={Wallet}
-          label="Monthly payroll"
-          value={stats?.monthlyPayrolls != null ? `₹${Number(stats.monthlyPayrolls).toLocaleString('en-IN')}` : (stats?.payrollProcessed ?? '₹0')}
-          delta="This month"
-          color="from-pink-500 to-rose-500"
-        />
+        {isManager ? (
+          <KpiCard
+            icon={Network}
+            label="My team"
+            value={stats?.teamSize ?? 0}
+            delta={teamSizeLabel(stats?.teamSize ?? 0)}
+            color="from-pink-500 to-rose-500"
+          />
+        ) : (
+          <KpiCard
+            icon={Wallet}
+            label="Monthly payroll"
+            value={`₹${Math.round(Number(stats?.monthlyPayrollTotal ?? 0)).toLocaleString('en-IN')}`}
+            delta={stats?.monthlyPayrolls ? `${stats.monthlyPayrolls} payslip${stats.monthlyPayrolls === 1 ? '' : 's'} this month` : 'Not run this month'}
+            color="from-pink-500 to-rose-500"
+          />
+        )}
       </div>
 
       {/* Charts */}
@@ -377,6 +391,11 @@ export default function AdminDashboardNew() {
       </Card>
     </div>
   );
+}
+
+function teamSizeLabel(n) {
+  if (!n) return 'No one reports to you yet';
+  return n === 1 ? '1 person reports to you' : `${n} people report to you`;
 }
 
 function KpiCard({ icon: Icon, label, value, delta, color }) {

@@ -20,6 +20,42 @@ export function formatDateTime(dateString: string): string {
   return `${formatDate(dateString)} ${formatTime(dateString)}`;
 }
 
+/** 'YYYY-MM-DD' for the device-local calendar day of a Date. */
+export function toLocalIsoDate(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Parse 'YYYY-MM-DD' as local midnight (`new Date('YYYY-MM-DD')` is UTC midnight). */
+export function parseLocalIsoDate(s: string): Date {
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+/**
+ * Instants for a punch fix on a local calendar day. A clock-out earlier than
+ * the clock-in is taken as the next morning (overnight shift).
+ */
+export function punchFixInstants(date: string, inMin: number | null, outMin: number | null) {
+  const base = parseLocalIsoDate(date);
+  const at = (min: number, dayOffset = 0) =>
+    new Date(base.getFullYear(), base.getMonth(), base.getDate() + dayOffset, Math.floor(min / 60), min % 60);
+  const overnight = inMin !== null && outMin !== null && outMin < inMin;
+  return {
+    clockIn: inMin !== null ? at(inMin) : null,
+    clockOut: outMin !== null ? at(outMin, overnight ? 1 : 0) : null,
+    overnight,
+  };
+}
+
+/** Minutes since midnight → '9:05 AM'. */
+export function formatClockMinutes(total: number): string {
+  const h24 = Math.floor(total / 60) % 24;
+  const m = total % 60;
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${h24 < 12 ? 'AM' : 'PM'}`;
+}
+
 export function formatCurrency(amount: number): string {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',

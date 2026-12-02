@@ -65,3 +65,19 @@ export function safeJsonParse(value, fallback = null) {
     return fallback;
   }
 }
+
+/**
+ * A notification link as a path inside this app ('/hr/leaves',
+ * '/employee/support/abc?x=1'), or null. Absolute links count only when they
+ * point at this site; other sites and protocol-relative '//host' never do.
+ */
+export function inAppPath(link) {
+  if (typeof link !== 'string' || !link.trim()) return null;
+  try {
+    const url = new URL(link.trim(), window.location.origin);
+    if (url.origin !== window.location.origin) return null;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
+}

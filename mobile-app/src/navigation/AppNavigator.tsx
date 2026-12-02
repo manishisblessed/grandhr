@@ -11,6 +11,7 @@ import LoadingSpinner from '../components/common/LoadingSpinner';
 import ConsentGate from '../components/common/ConsentGate';
 import IdleWatcher from '../components/common/IdleWatcher';
 import AppLockGate from '../components/common/AppLockGate';
+import { flushPendingNotification, navigationRef } from './navigationRef';
 
 export default function AppNavigator() {
   const { user, isAuthenticated, isInitialized, initialize } = useAuthStore();
@@ -38,7 +39,13 @@ export default function AppNavigator() {
     <ConsentGate>
       <IdleWatcher>
         <View style={{ flex: 1 }}>
-          <NavigationContainer>
+          {/* A notification tapped before the right navigator was mounted (cold
+              start, signed out) opens as soon as it is. */}
+          <NavigationContainer
+            ref={navigationRef}
+            onReady={flushPendingNotification}
+            onStateChange={flushPendingNotification}
+          >
             {!isAuthenticated ? (
               <AuthNavigator />
             ) : isAdmin ? (

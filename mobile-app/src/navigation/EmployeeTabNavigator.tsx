@@ -19,6 +19,9 @@ import TermsScreen from '../screens/common/TermsScreen';
 import OpenSourceLicensesScreen from '../screens/common/OpenSourceLicensesScreen';
 import AboutScreen from '../screens/common/AboutScreen';
 import DeleteAccountScreen from '../screens/common/DeleteAccountScreen';
+import OrgChartScreen from '../screens/common/OrgChartScreen';
+import HolidaysScreen from '../screens/common/HolidaysScreen';
+import NotificationBell from '../components/common/NotificationBell';
 import { FontSize, ThemeColors } from '../constants/theme';
 import { useColors } from '../theme/ThemeProvider';
 
@@ -39,13 +42,19 @@ function HomeStackNavigator() {
   const screenOptions = buildScreenOptions(Colors);
   return (
     <HomeStack.Navigator screenOptions={screenOptions}>
-      <HomeStack.Screen name="EmployeeDashboard" component={EmployeeDashboardScreen} options={{ title: 'Dashboard' }} />
+      <HomeStack.Screen
+        name="EmployeeDashboard"
+        component={EmployeeDashboardScreen}
+        options={{ title: 'Dashboard', headerRight: () => <NotificationBell /> }}
+      />
       <HomeStack.Screen name="Attendance" component={AttendanceScreen} options={{ title: 'Attendance' }} />
       <HomeStack.Screen name="LeaveApply" component={LeaveApplyScreen} options={{ title: 'Apply Leave' }} />
       <HomeStack.Screen name="LeaveStatus" component={LeaveStatusScreen} options={{ title: 'Leave Status' }} />
       <HomeStack.Screen name="SalarySlip" component={SalarySlipScreen} options={{ title: 'Salary Slips' }} />
       <HomeStack.Screen name="Documents" component={DocumentsScreen} options={{ title: 'My Documents' }} />
       <HomeStack.Screen name="IdCard" component={EmployeeIdCardScreen} options={{ title: 'My ID Card' }} />
+      <HomeStack.Screen name="OrgChart" component={OrgChartScreen} options={{ title: 'Org Chart' }} />
+      <HomeStack.Screen name="Holidays" component={HolidaysScreen} options={{ title: 'Holidays' }} />
       <HomeStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
       <HomeStack.Screen name="Support" component={SupportScreen} options={{ title: 'Support' }} />
       <HomeStack.Screen name="Chatbot" component={ChatbotScreen} options={{ title: 'HR Assistant' }} />

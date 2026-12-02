@@ -171,6 +171,8 @@ export async function seedTenants(): Promise<SeededTenants> {
 /** Deletes seeded rows in dependency order. Safe on an empty database. */
 export async function resetDb(): Promise<void> {
   await prisma.notification.deleteMany();
+  await prisma.ticketReply.deleteMany();
+  await prisma.supportTicket.deleteMany();
   await prisma.payroll.deleteMany();
   await prisma.performanceReview.deleteMany();
   await prisma.leave.deleteMany();

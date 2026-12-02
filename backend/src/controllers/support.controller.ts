@@ -3,6 +3,29 @@ import { AuthRequest } from '../middleware/auth.middleware';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
 import { companyWhere, ownsCompany } from '../utils/scope';
+import { createNotificationHelper } from './notification.controller';
+
+/**
+ * Where a ticket opens for the person being notified. Employees have no /hr
+ * pages on the web; everyone else uses the admin console's support page.
+ * The mobile app reads the ticket id from either form.
+ */
+export const supportTicketLink = (role: string | null | undefined, ticketId: string) =>
+  role === 'EMPLOYEE' ? `/employee/support/${ticketId}` : `/hr/support/${ticketId}`;
+
+/**
+ * The people who handle a company's tickets: its active admins and HR.
+ * A ticket without a company (only a platform super admin can raise one) has
+ * none: super admins can open only their own tickets, so alerting them would
+ * link to a page that refuses them.
+ */
+async function ticketStaff(companyId: string | null | undefined) {
+  if (!companyId) return [];
+  return prisma.user.findMany({
+    where: { role: { in: ['COMPANY_ADMIN', 'HR'] }, companyId, isActive: true },
+    select: { id: true, role: true },
+  });
+}
 
 const createTicketSchema = z.object({
   title: z.string().min(1),
@@ -115,24 +138,18 @@ export const createTicket = async (req: AuthRequest, res: Response) => {
       },
     });
 
-    // Notify admins
-    const admins = await prisma.user.findMany({
-      where: {
-        role: { in: ['SUPER_ADMIN', 'COMPANY_ADMIN', 'HR'] },
-        companyId: user.companyId || undefined,
-      },
-    });
+    // Notify the company's HR / admins (in-app + push).
+    const admins = await ticketStaff(user.companyId);
 
     for (const admin of admins) {
-      await prisma.notification.create({
-        data: {
-          userId: admin.id,
-          title: 'New Support Ticket',
-          message: `New ticket created: ${data.title}`,
-          type: 'INFO',
-          link: `/hr/support/${ticket.id}`,
-        },
-      });
+      if (admin.id === userId) continue;
+      await createNotificationHelper(
+        admin.id,
+        'New Support Ticket',
+        `New ticket created: ${data.title}`,
+        'INFO',
+        supportTicketLink(admin.role, ticket.id),
+      );
     }
 
     res.status(201).json({ message: 'Ticket created successfully', ticket });
@@ -282,17 +299,40 @@ export const replyTicket = async (req: AuthRequest, res: Response) => {
       });
     }
 
+    // The creator answered: tell the staff already working on the ticket, or
+    // every admin/HR in the company while no one has replied yet.
+    if (ticket.userId === userId) {
+      const staff = await ticketStaff(ticket.companyId);
+      const earlier = await prisma.ticketReply.findMany({
+        where: { ticketId: id, userId: { not: ticket.userId } },
+        select: { userId: true },
+        distinct: ['userId'],
+      });
+      const handlerIds = new Set(earlier.map((r) => r.userId));
+      const handlers = staff.filter((s) => handlerIds.has(s.id));
+      const audience = (handlers.length ? handlers : staff).filter((s) => s.id !== userId);
+      const name = [reply.user?.employee?.firstName, reply.user?.employee?.lastName].filter(Boolean).join(' ');
+      const who = name || reply.user?.email || 'The requester';
+      // A reply on a finished ticket usually means the problem is back.
+      const finished = ticket.status === 'RESOLVED' || ticket.status === 'CLOSED';
+      const message = `${who} replied on "${ticket.title}"${
+        finished ? `, which is marked ${ticket.status.toLowerCase()}` : ''
+      }.`;
+      for (const member of audience) {
+        await createNotificationHelper(member.id, 'Ticket Reply', message, 'INFO', supportTicketLink(member.role, id));
+      }
+    }
+
     // Notify ticket creator (if not internal reply)
     if (!data.isInternal && ticket.userId !== userId) {
-      await prisma.notification.create({
-        data: {
-          userId: ticket.userId,
-          title: 'Ticket Reply',
-          message: `Your ticket "${ticket.title}" has a new reply.`,
-          type: 'INFO',
-          link: `/hr/support/${id}`,
-        },
-      });
+      const creator = await prisma.user.findUnique({ where: { id: ticket.userId }, select: { role: true } });
+      await createNotificationHelper(
+        ticket.userId,
+        'Ticket Reply',
+        `Your ticket "${ticket.title}" has a new reply.`,
+        'INFO',
+        supportTicketLink(creator?.role, id),
+      );
     }
 
     res.status(201).json({ message: 'Reply added successfully', reply });
@@ -353,16 +393,15 @@ export const updateTicketStatus = async (req: AuthRequest, res: Response) => {
     });
 
     // Notify ticket creator
-    if (status === 'RESOLVED') {
-      await prisma.notification.create({
-        data: {
-          userId: ticket.userId,
-          title: 'Ticket Resolved',
-          message: `Your ticket "${ticket.title}" has been resolved.`,
-          type: 'SUCCESS',
-          link: `/hr/support/${id}`,
-        },
-      });
+    if (status === 'RESOLVED' && ticket.userId !== userId) {
+      const creator = await prisma.user.findUnique({ where: { id: ticket.userId }, select: { role: true } });
+      await createNotificationHelper(
+        ticket.userId,
+        'Ticket Resolved',
+        `Your ticket "${ticket.title}" has been resolved.`,
+        'SUCCESS',
+        supportTicketLink(creator?.role, id),
+      );
     }
 
     res.json({ message: 'Ticket updated', ticket });

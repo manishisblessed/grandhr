@@ -121,4 +121,40 @@ export const PushService = {
   async clearStoredToken() {
     await AsyncStorage.multiRemove([PUSH_TOKEN_KEY, PUSH_REGISTERED_AT_KEY]);
   },
+
+  /**
+   * The notification tap that launched the app (cold start) — it happens
+   * before any listener is attached, so it has to be read back.
+   */
+  getLastTap(): Notifications.NotificationResponse | null {
+    try {
+      return Notifications.getLastNotificationResponse();
+    } catch {
+      return null; // not available on this platform
+    }
+  },
+
+  /** Forget the launch tap once handled, so it isn't handled again. */
+  clearLastTap() {
+    try {
+      Notifications.clearLastNotificationResponse();
+    } catch {
+      // not available on this platform
+    }
+  },
 };
+
+/** The link and type a push notification was sent with (see backend expoPush.service). */
+export function pushTarget(response: Notifications.NotificationResponse): {
+  link: string | null;
+  type: string | null;
+  notificationId: string | null;
+} {
+  const data = (response.notification.request.content.data ?? {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+  return {
+    link: str(data.url) ?? str(data.link),
+    type: str(data.type),
+    notificationId: str(data.notificationId),
+  };
+}

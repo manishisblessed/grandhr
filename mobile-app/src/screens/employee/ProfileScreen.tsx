@@ -38,8 +38,15 @@ export default function ProfileScreen() {
   const fetchProfile = async () => {
     try {
       const res = await AuthService.getProfile();
-      setProfile(res.data);
-      setUser(res.data);
+      const fresh = res.data?.user;
+      // Merge, never replace: the session user's role decides which tabs are
+      // shown, so a malformed response must not wipe it.
+      if (fresh?.id) {
+        const current = useAuthStore.getState().user;
+        const merged: User = current ? { ...current, ...fresh } : fresh;
+        setProfile(merged);
+        setUser(merged);
+      }
     } catch {
       // fallback
     } finally {

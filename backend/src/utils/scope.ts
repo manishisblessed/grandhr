@@ -42,6 +42,60 @@ export function ownsCompany(req: AuthRequest, entityCompanyId?: string | null): 
 }
 
 /**
+ * Whether the caller may approve or reject a request they raised themselves
+ * (their own leave or punch fix). HR and managers may not: they'd be signing
+ * off their own paid time. A company admin may, because nobody in the company
+ * sits above them to do it.
+ */
+export function canDecideOwnRequest(req: AuthRequest): boolean {
+  return req.userRole === 'COMPANY_ADMIN' || req.userRole === SUPER_ADMIN;
+}
+
+/**
+ * Whose requests (leave, punch fixes) the caller sees in approval queues and
+ * may act on, on top of company scoping:
+ *  - SUPER_ADMIN, COMPANY_ADMIN, HR: everyone in the company.
+ *  - MANAGER: their team, i.e. their direct reports (employees whose
+ *    `managerId` is the manager's own employee record). That's also who
+ *    notifies them on a new request. Their own requests go to HR / a company
+ *    admin like anyone else's.
+ *  - anyone else: only themselves.
+ */
+export type ApprovalScope =
+  | { kind: 'company' }
+  | { kind: 'team'; managerEmployeeId: string }
+  | { kind: 'self'; employeeId: string };
+
+export async function approvalScope(req: AuthRequest): Promise<ApprovalScope> {
+  const role = req.userRole;
+  if (role === SUPER_ADMIN || role === 'COMPANY_ADMIN' || role === 'HR') return { kind: 'company' };
+  const me = await prisma.employee.findFirst({
+    where: { userId: req.userId || NEVER, companyId: req.companyId || NEVER },
+    select: { id: true },
+  });
+  // No employee profile: a filter that matches nobody (fail closed).
+  const id = me?.id ?? NEVER;
+  return role === 'MANAGER' ? { kind: 'team', managerEmployeeId: id } : { kind: 'self', employeeId: id };
+}
+
+/** Employee filter fragment for a scope: merge it into a `where` on Employee. */
+export function approvalScopeEmployeeWhere(scope: ApprovalScope): Record<string, any> {
+  if (scope.kind === 'team') return { managerId: scope.managerEmployeeId };
+  if (scope.kind === 'self') return { id: scope.employeeId };
+  return {};
+}
+
+/** Whether an employee's requests fall inside the scope. */
+export function inApprovalScope(
+  scope: ApprovalScope,
+  employee: { id: string; managerId?: string | null },
+): boolean {
+  if (scope.kind === 'company') return true;
+  if (scope.kind === 'team') return employee.managerId === scope.managerEmployeeId;
+  return employee.id === scope.employeeId;
+}
+
+/**
  * Load an employee only if it belongs to the caller's tenant; null otherwise.
  * Use this for every client-supplied employeeId before acting on it, so a
  * caller can never create payroll, reviews, documents, etc. for another

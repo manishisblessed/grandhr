@@ -40,6 +40,16 @@ const STATUS_COLORS = {
 };
 
 function startOfDay(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+/**
+ * 'YYYY-MM-DD' of the calendar day in this browser's zone. toISOString() is
+ * UTC: in India it names the previous day for any time before 05:30, so a
+ * month query ended a day early and calendar cells keyed by it drifted.
+ */
+function localKey(d) {
+  const x = new Date(d);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
+}
 function isSameDay(a, b) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
@@ -58,14 +68,12 @@ export default function EmployeeAttendance() {
   const monthStart = useMemo(() => new Date(cursor.getFullYear(), cursor.getMonth(), 1), [cursor]);
   const monthEnd = useMemo(() => new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0), [cursor]);
 
+  // Calendar dates; the API reads them as whole company-local days.
+  const startKey = localKey(monthStart);
+  const endKey = localKey(monthEnd);
   const { data, isLoading } = useQuery({
-    queryKey: ['my-attendance', monthStart.toISOString().slice(0, 10), monthEnd.toISOString().slice(0, 10)],
-    queryFn: () =>
-      attendanceApi.myAttendance({
-        startDate: monthStart.toISOString().slice(0, 10),
-        endDate: monthEnd.toISOString().slice(0, 10),
-        limit: 31,
-      }),
+    queryKey: ['my-attendance', startKey, endKey],
+    queryFn: () => attendanceApi.myAttendance({ startDate: startKey, endDate: endKey, limit: 31 }),
   });
   const attendances = data?.attendances || [];
 
@@ -288,7 +296,7 @@ function RegularizationCard() {
         >
           <div className="space-y-1.5">
             <Label>Date</Label>
-            <Input type="date" max={new Date().toISOString().slice(0, 10)} value={form.date} onChange={(e) => setForm((s) => ({ ...s, date: e.target.value }))} />
+            <Input type="date" max={localKey(new Date())} value={form.date} onChange={(e) => setForm((s) => ({ ...s, date: e.target.value }))} />
           </div>
           <div className="space-y-1.5">
             <Label>Clock in</Label>
@@ -413,8 +421,7 @@ function CalendarGrid({ month, attendances }) {
   const map = useMemo(() => {
     const m = new Map();
     attendances.forEach((a) => {
-      const k = new Date(a.date).toISOString().slice(0, 10);
-      m.set(k, a);
+      m.set(localKey(a.date), a);
     });
     return m;
   }, [attendances]);
@@ -429,7 +436,7 @@ function CalendarGrid({ month, attendances }) {
   for (let i = 0; i < startWeekday; i++) cells.push({ blank: true, key: `b-${i}` });
   for (let d = 1; d <= daysInMonth; d++) {
     const date = new Date(month.getFullYear(), month.getMonth(), d);
-    const k = date.toISOString().slice(0, 10);
+    const k = localKey(date);
     const rec = map.get(k);
     const isWeekend = date.getDay() === 0 || date.getDay() === 6;
     const isToday = isSameDay(date, today);

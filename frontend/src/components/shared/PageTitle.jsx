@@ -53,6 +53,7 @@ const TITLES = {
   '/employee/salary': 'My salary',
   '/employee/mobile-app': 'Mobile app',
   '/employee/org-chart': 'Org chart',
+  '/employee/support': 'Support',
 
   '/super-admin': 'Super admin',
 

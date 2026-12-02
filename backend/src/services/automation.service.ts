@@ -68,7 +68,8 @@ export class AutomationService {
               title: 'Payroll Processed',
               message: `Your payroll for ${this.getMonthName(payrollMonth)} ${payrollYear} has been processed.`,
               type: 'SUCCESS',
-              link: `/hr/payroll`,
+              // Sent to the employee: open their own payslips, not HR payroll.
+              link: `/employee/salary`,
             });
           }
         } else if (/locked/i.test(run.error || '')) {
@@ -382,7 +383,8 @@ export class AutomationService {
           title: 'Missing Attendance',
           message: 'Please mark your attendance for yesterday.',
           type: 'WARNING',
-          link: `/hr/attendance`,
+          // Sent to the employee: their own attendance (where they can request a fix).
+          link: `/employee/attendance`,
         });
       }
     }

@@ -48,6 +48,7 @@ import {
 import { payrollApi, downloadPayslipPdf } from '../../api/payroll';
 import { useAuth } from '../../contexts/AuthContext';
 import { formatCurrency, formatDate, getInitials, cn } from '../../lib/utils';
+import { deductionLines, payrollBreakdown } from '../../lib/payroll';
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -104,9 +105,10 @@ export default function HRPayroll() {
       paid: 0,
     };
     payrolls.forEach((p) => {
-      t.gross += (p.baseSalary || 0) + (p.allowances || 0);
-      t.net += p.netSalary || 0;
-      t.deductions += (p.deductions || 0) + (p.tax || 0) + (p.pf || 0) + (p.tds || 0);
+      const b = payrollBreakdown(p);
+      t.gross += b.gross;
+      t.net += b.net;
+      t.deductions += b.totalDeductions;
       if (p.status === 'PAID') t.paid += 1;
     });
     return t;
@@ -241,8 +243,7 @@ export default function HRPayroll() {
                   <thead>
                     <tr className="text-left text-xs uppercase tracking-wider text-muted-foreground border-b">
                       <th className="px-3 py-2 font-medium">Employee</th>
-                      <th className="px-3 py-2 font-medium text-right">Base</th>
-                      <th className="px-3 py-2 font-medium text-right">Allowances</th>
+                      <th className="px-3 py-2 font-medium text-right">Gross</th>
                       <th className="px-3 py-2 font-medium text-right">Deductions</th>
                       <th className="px-3 py-2 font-medium text-right">Net</th>
                       <th className="px-3 py-2 font-medium">Status</th>
@@ -393,7 +394,7 @@ function KpiCard({ label, value, icon: Icon, accent, big }) {
 function PayrollRow({ payroll, onView, onEdit, onToggleLock, onPayslip }) {
   const e = payroll.employee || {};
   const status = STATUS_META[payroll.status] || STATUS_META.PENDING;
-  const totalDeductions = (payroll.deductions || 0) + (payroll.tax || 0) + (payroll.pf || 0) + (payroll.tds || 0);
+  const pay = payrollBreakdown(payroll);
   return (
     <motion.tr
       layout
@@ -413,14 +414,11 @@ function PayrollRow({ payroll, onView, onEdit, onToggleLock, onPayslip }) {
           </div>
         </div>
       </td>
-      <td className="px-3 py-3 text-right tabular-nums">{formatCurrency(payroll.baseSalary)}</td>
-      <td className="px-3 py-3 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
-        {payroll.allowances > 0 ? `+${formatCurrency(payroll.allowances)}` : '—'}
-      </td>
+      <td className="px-3 py-3 text-right tabular-nums">{formatCurrency(pay.gross)}</td>
       <td className="px-3 py-3 text-right tabular-nums text-rose-600 dark:text-rose-400">
-        {totalDeductions > 0 ? `−${formatCurrency(totalDeductions)}` : '—'}
+        {pay.totalDeductions > 0 ? `−${formatCurrency(pay.totalDeductions)}` : '—'}
       </td>
-      <td className="px-3 py-3 text-right tabular-nums font-semibold">{formatCurrency(payroll.netSalary)}</td>
+      <td className="px-3 py-3 text-right tabular-nums font-semibold">{formatCurrency(pay.net)}</td>
       <td className="px-3 py-3">
         <Badge variant={status.variant}>
           {payroll.isLocked && <Lock className="size-3" />}
@@ -531,8 +529,7 @@ function EmptyPayroll({ hasFilter, onGenerate, loading, monthLabel }) {
 
 function PayslipPreview({ payroll, onClose }) {
   const e = payroll.employee || {};
-  const totalEarnings = (payroll.baseSalary || 0) + (payroll.allowances || 0);
-  const totalDeductions = (payroll.deductions || 0) + (payroll.tax || 0) + (payroll.pf || 0) + (payroll.esi || 0) + (payroll.pt || 0) + (payroll.tds || 0);
+  const pay = payrollBreakdown(payroll);
   return (
     <>
       <DialogHeader>
@@ -566,35 +563,52 @@ function PayslipPreview({ payroll, onClose }) {
             <h4 className="text-xs font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
               <TrendingUp className="size-3.5" /> Earnings
             </h4>
-            <PayslipLine label="Basic salary" value={payroll.baseSalary} />
-            <PayslipLine label="Allowances" value={payroll.allowances} positive />
+            {pay.shape === 'gross' ? (
+              <>
+                <PayslipLine label="Gross pay (attendance-adjusted)" value={pay.gross} />
+                {pay.allowances > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    Includes allowances of {formatCurrency(pay.allowances)} a month
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                <PayslipLine label="Basic salary" value={pay.base} />
+                <PayslipLine label="Allowances" value={pay.allowances} positive />
+              </>
+            )}
             <div className="pt-2 border-t flex justify-between font-semibold">
               <span>Total earnings</span>
-              <span className="tabular-nums">{formatCurrency(totalEarnings)}</span>
+              <span className="tabular-nums">{formatCurrency(pay.gross)}</span>
             </div>
           </div>
           <div className="p-5 space-y-3">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
               <Receipt className="size-3.5" /> Deductions
             </h4>
-            <PayslipLine label="Provident Fund (PF)" value={payroll.pf} negative />
-            <PayslipLine label="ESI" value={payroll.esi} negative />
-            <PayslipLine label="Professional tax (PT)" value={payroll.pt} negative />
-            <PayslipLine label="TDS" value={payroll.tds} negative />
-            <PayslipLine label="Income tax" value={payroll.tax} negative />
-            <PayslipLine label="Other deductions" value={payroll.deductions} negative />
+            {deductionLines(pay).map(([label, amount]) => (
+              <PayslipLine key={label} label={label} value={amount} negative />
+            ))}
             <div className="pt-2 border-t flex justify-between font-semibold">
               <span>Total deductions</span>
-              <span className="tabular-nums">{formatCurrency(totalDeductions)}</span>
+              <span className="tabular-nums">{formatCurrency(pay.totalDeductions)}</span>
             </div>
           </div>
         </div>
+
+        {!pay.balanced && (
+          <div className="px-5 py-3 border-t bg-amber-500/10 text-sm text-amber-700 dark:text-amber-300">
+            These amounts don&apos;t add up to the net pay below. Run &ldquo;Generate payroll&rdquo; for this month
+            again to recalculate it{payroll.isLocked ? ' (unlock it first)' : ''}.
+          </div>
+        )}
 
         {/* Footer */}
         <div className="px-5 py-4 bg-gradient-to-r from-emerald-500/10 to-teal-500/10 border-t flex items-center justify-between">
           <div>
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Net pay</p>
-            <p className="font-display text-3xl font-bold tabular-nums">{formatCurrency(payroll.netSalary)}</p>
+            <p className="font-display text-3xl font-bold tabular-nums">{formatCurrency(pay.net)}</p>
           </div>
           {payroll.paidDate && (
             <div className="text-right">
@@ -637,6 +651,11 @@ function PayslipLine({ label, value, positive, negative }) {
 /* ---------------- Edit dialog ---------------- */
 
 function EditPayrollForm({ payroll, onCancel, onSubmit, loading }) {
+  // Generated rows are on a gross basis (gross pay, total deductions);
+  // hand-typed rows list each component. Edit each in its own terms, or the
+  // projected net won't match what the server saves.
+  const pay = payrollBreakdown(payroll);
+  const grossBasis = pay.shape === 'gross';
   const [form, setForm] = useState({
     baseSalary: payroll.baseSalary || 0,
     allowances: payroll.allowances || 0,
@@ -647,20 +666,26 @@ function EditPayrollForm({ payroll, onCancel, onSubmit, loading }) {
   });
 
   const update = (k, v) => setForm((s) => ({ ...s, [k]: v }));
-  const earningFields = ['baseSalary', 'allowances'];
-  const deductionFields = ['deductions', 'tax', 'pf', 'esi', 'pt', 'tds'];
-  const projectedNet = earningFields.reduce((acc, k) => acc + (Number(form[k]) || 0), 0)
-    - deductionFields.reduce((acc, k) => acc + (Number(form[k]) || 0), 0);
+  const amount = (k) => Number(form[k]) || 0;
+  const projectedNet = grossBasis
+    ? amount('baseSalary') - amount('deductions')
+    : amount('baseSalary') + amount('allowances') - amount('deductions') - amount('tax')
+      - pay.pf - pay.esi - pay.pt - pay.tds;
+  const statutory = [
+    ['PF', pay.pf],
+    ['ESI', pay.esi],
+    ['PT', pay.pt],
+    ['TDS', pay.tds],
+  ].filter(([, v]) => v > 0);
 
   const submit = (e) => {
     e.preventDefault();
     onSubmit({
-      baseSalary: Number(form.baseSalary) || 0,
-      allowances: Number(form.allowances) || 0,
-      deductions: Number(form.deductions) || 0,
-      tax: Number(form.tax) || 0,
+      baseSalary: amount('baseSalary'),
+      deductions: amount('deductions'),
+      ...(grossBasis ? {} : { allowances: amount('allowances'), tax: amount('tax') }),
       status: form.status,
-      notes: form.notes || null,
+      notes: form.notes,
     });
   };
 
@@ -676,21 +701,41 @@ function EditPayrollForm({ payroll, onCancel, onSubmit, loading }) {
         </DialogDescription>
       </DialogHeader>
 
-      <div className="grid grid-cols-2 gap-3">
-        <NumberField label="Base salary" value={form.baseSalary} onChange={(v) => update('baseSalary', v)} />
-        <NumberField label="Allowances" value={form.allowances} onChange={(v) => update('allowances', v)} accent="emerald" />
-        <NumberField label="Deductions" value={form.deductions} onChange={(v) => update('deductions', v)} accent="rose" />
-        <NumberField label="Tax" value={form.tax} onChange={(v) => update('tax', v)} accent="rose" />
-      </div>
+      {grossBasis ? (
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-3">
+            <NumberField label="Gross pay" value={form.baseSalary} onChange={(v) => update('baseSalary', v)} />
+            <NumberField label="Total deductions" value={form.deductions} onChange={(v) => update('deductions', v)} accent="rose" />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Gross pay already includes allowances
+            {statutory.length > 0
+              ? `; total deductions include ${statutory.map(([k, v]) => `${k} ${formatCurrency(v)}`).join(', ')}.`
+              : '.'}
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3">
+          <NumberField label="Base salary" value={form.baseSalary} onChange={(v) => update('baseSalary', v)} />
+          <NumberField label="Allowances" value={form.allowances} onChange={(v) => update('allowances', v)} accent="emerald" />
+          <NumberField label="Deductions" value={form.deductions} onChange={(v) => update('deductions', v)} accent="rose" />
+          <NumberField label="Tax" value={form.tax} onChange={(v) => update('tax', v)} accent="rose" />
+        </div>
+      )}
 
       <div className="space-y-1.5">
         <Label>Status</Label>
         <Select value={form.status} onValueChange={(v) => update('status', v)}>
           <SelectTrigger><SelectValue /></SelectTrigger>
           <SelectContent>
-            {Object.entries(STATUS_META).map(([k, v]) => (
-              <SelectItem key={k} value={k}>{v.label}</SelectItem>
-            ))}
+            {/* "Locked" is a lock (the Lock action), not a status: offering it
+                here only relabelled the row and left it editable. Older rows
+                that carry it still show it. */}
+            {Object.entries(STATUS_META)
+              .filter(([k]) => k !== 'LOCKED' || form.status === 'LOCKED')
+              .map(([k, v]) => (
+                <SelectItem key={k} value={k}>{v.label}</SelectItem>
+              ))}
           </SelectContent>
         </Select>
       </div>

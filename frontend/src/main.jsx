@@ -14,6 +14,8 @@ import { Toaster } from './components/ui/sonner';
 
 import RoleRoute, { FullPageLoader } from './components/shared/RoleRoute';
 import { PageTitle } from './components/shared/PageTitle';
+import { SwNavigationListener } from './components/shared/SwNavigationListener';
+import { SupportTicketRedirect } from './components/shared/SupportTicketRedirect';
 import { AdminShell } from './components/shared/AdminShell';
 import { EmployeeShell } from './components/shared/EmployeeShell';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
@@ -96,6 +98,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
               <TooltipProvider delayDuration={150}>
                 <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
                   <PageTitle />
+                  <SwNavigationListener />
                   <Suspense fallback={<FullPageLoader label="Loading…" />}>
                     <Routes>
                       {/* Landing */}
@@ -167,7 +170,30 @@ ReactDOM.createRoot(document.getElementById('root')).render(
                         <Route path="/employee/salary" element={<EmployeeSalary />} />
                         <Route path="/employee/mobile-app" element={<MobileAppPage />} />
                         <Route path="/employee/org-chart" element={<OrgChartPage />} />
+                        {/* Employees' own tickets (the API scopes them). */}
+                        <Route path="/employee/support" element={<Support />} />
                       </Route>
+
+                      {/* Support notification links (/hr/support/<id>,
+                          /employee/support/<id>) open the ticket on the Support
+                          page of a shell the reader can use. Outside both shells
+                          so employees' older /hr/... links still work. */}
+                      <Route
+                        path="/hr/support/:ticketId"
+                        element={
+                          <RoleRoute>
+                            <SupportTicketRedirect />
+                          </RoleRoute>
+                        }
+                      />
+                      <Route
+                        path="/employee/support/:ticketId"
+                        element={
+                          <RoleRoute>
+                            <SupportTicketRedirect />
+                          </RoleRoute>
+                        }
+                      />
 
                       {/* Super-admin still uses its own page */}
                       <Route

@@ -1,13 +1,17 @@
 import api from './api';
-import { Leave, LeaveBalance } from '../types';
+import { Leave, LeaveBalanceResponse, Pagination } from '../types';
 
 export const LeaveService = {
-  getAll: (params?: { status?: string; type?: string }) =>
-    api.get<Leave[]>('/leaves', { params }),
+  /** HR/managers: the company's leave requests, newest first (server caps at 100). */
+  getAll: (params?: { status?: string; type?: string; limit?: number }) =>
+    api.get<{ leaves: Leave[]; pagination: Pagination }>('/leaves', {
+      params: { limit: 100, ...params },
+    }),
 
-  getMyLeaves: () => api.get<Leave[]>('/leaves/my-leaves'),
+  getMyLeaves: () => api.get<{ leaves: Leave[] }>('/leaves/my-leaves'),
 
-  getBalance: () => api.get<LeaveBalance[]>('/leaves/balance'),
+  /** Normalise with `toLeaveBalances()` from utils/leave. */
+  getBalance: () => api.get<LeaveBalanceResponse>('/leaves/balance'),
 
   apply: (data: {
     type: string;
@@ -15,10 +19,10 @@ export const LeaveService = {
     startDate: string;
     endDate: string;
     reason: string;
-  }) => api.post<Leave>('/leaves', data),
+  }) => api.post<{ message?: string; leave: Leave }>('/leaves', data),
 
   updateStatus: (
     id: string,
     data: { status: string; rejectedReason?: string },
-  ) => api.put<Leave>(`/leaves/${id}/status`, data),
+  ) => api.put<{ message?: string; leave: Leave }>(`/leaves/${id}/status`, data),
 };

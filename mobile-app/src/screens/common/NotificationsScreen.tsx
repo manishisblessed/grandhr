@@ -26,6 +26,8 @@ import { useThemedStyles } from '../../hooks/useThemedStyles';
 import { getRelativeTime } from '../../utils/formatters';
 import { Haptic } from '../../utils/haptics';
 import { Notification } from '../../types';
+import { currentNavigatorKind, openNotification } from '../../navigation/navigationRef';
+import { targetForNotification } from '../../navigation/notificationRoutes';
 
 type FilterKey = 'all' | 'unread';
 
@@ -85,15 +87,24 @@ export default function NotificationsScreen() {
     markAllAsRead();
   };
 
+  const kind = currentNavigatorKind();
+
   const renderItem = ({ item }: { item: Notification }) => {
     const ts = typeStyleFor(item.type);
+    // Opens the screen it's about (leave, attendance, payslip…) when the app has one.
+    const opensScreen = !!kind && !!targetForNotification(item.link, item.type, kind);
     return (
       <TouchableOpacity
         activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityHint={opensScreen ? 'Opens the related screen' : undefined}
         onPress={() => {
-          if (!item.isRead) {
+          if (!item.isRead) markAsRead(item.id);
+          if (opensScreen) {
+            Haptic.light();
+            openNotification(item.link, item.type);
+          } else if (!item.isRead) {
             Haptic.selection();
-            markAsRead(item.id);
           }
         }}
       >
@@ -117,9 +128,17 @@ export default function NotificationsScreen() {
               <Text style={styles.itemMessage} numberOfLines={2}>
                 {item.message}
               </Text>
-              <Text style={styles.itemTime}>
-                {getRelativeTime(item.createdAt)}
-              </Text>
+              <View style={styles.itemFooter}>
+                <Text style={styles.itemTime}>
+                  {getRelativeTime(item.createdAt)}
+                </Text>
+                {opensScreen && (
+                  <View style={styles.openHint}>
+                    <Text style={styles.openHintText}>View</Text>
+                    <Ionicons name="chevron-forward" size={12} color={Colors.primary} />
+                  </View>
+                )}
+              </View>
             </View>
             <TouchableOpacity
               onPress={() => {
@@ -417,11 +436,18 @@ const makeStyles = (Colors: ThemeColors) => StyleSheet.create({
     marginTop: 2,
     lineHeight: 18,
   },
+  itemFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: Spacing.xs,
+  },
   itemTime: {
     fontSize: FontSize.xs,
     color: Colors.textTertiary,
-    marginTop: Spacing.xs,
   },
+  openHint: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  openHintText: { fontSize: FontSize.xs, color: Colors.primary, fontWeight: '600' },
   removeBtn: {
     width: 28,
     height: 28,
